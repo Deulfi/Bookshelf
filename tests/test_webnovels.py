@@ -6,6 +6,7 @@ state machine, the real EPUB ingest (import_book / replace_file) and the templat
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -77,8 +78,8 @@ class FakeClient:
     def __exit__(self, *exc: object) -> None:
         pass
 
-    def submit_fetch(self, url: str) -> str:
-        self.submitted.append(("fetch", url))
+    def submit_fetch(self, url: str, *, full: bool = True) -> str:
+        self.submitted.append(("fetch" if full else "fetch-details", url))
         return "job-fetch"
 
     def submit_make_epub(self, novel_id: str) -> str:
@@ -277,6 +278,7 @@ def test_refresh_replaces_the_file_with_new_chapters(
 
     assert record.state == "ready"
     assert ("latest", "nv1") in fake.submitted
+    assert record.message == "Added 3 chapters (now 6)."
     with app.state.sessionmaker() as db:
         after = db.get(Book, book_id)
         assert after.partial_md5 != before
@@ -297,7 +299,44 @@ def test_refresh_with_no_new_chapters_is_not_a_failure(
         webnovels.start_refresh(db, app.state.settings, user, db.get(WebnovelImport, rid))
     record = _advance_to_done(configured_client, rid)
     assert record.state == "ready"
-    assert "same file" in record.message
+    assert record.message == "No new chapters (3 chapters)."
+
+
+def test_a_rerendered_epub_with_the_same_chapters_keeps_the_current_file(
+    configured_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """lncrawl builds a new EPUB on every update; one whose chapters match the book's must not
+    replace the file, or every e-reader would download the book again for nothing."""
+    rid = _import_one(configured_client, monkeypatch, make_chapter_epub("Serial", chapters=3))
+    app = configured_client.app
+    with app.state.sessionmaker() as db:
+        book_id = db.get(WebnovelImport, rid).book_id
+        before = db.get(Book, book_id).partial_md5
+
+    # Same chapters, but a different package (another title in the metadata): a new hash.
+    rebuilt = make_chapter_epub("Serial (rebuilt)", chapters=3)
+    fake = FakeClient(rebuilt, {"job-latest": _done("job-latest")})
+    _use(monkeypatch, fake)
+    assert (
+        configured_client.post(f"/webnovels/{rid}/refresh", follow_redirects=False).status_code
+        == 303
+    )
+    record = _advance_to_done(configured_client, rid)
+
+    assert record.message == "No new chapters (3 chapters)."
+    with app.state.sessionmaker() as db:
+        assert db.get(Book, book_id).partial_md5 == before
+
+
+def test_a_refresh_says_it_is_checking_for_chapters_not_building(
+    configured_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rid = _import_one(configured_client, monkeypatch, make_chapter_epub("Serial", chapters=3))
+    fake = FakeClient(make_epub(), {"job-latest": _running("job-latest", 40)})
+    _use(monkeypatch, fake)
+    configured_client.post(f"/webnovels/{rid}/refresh", follow_redirects=False)
+    card = configured_client.get(f"/webnovels/{rid}/status").text
+    assert "Checking for new chapters… 40%" in card
 
 
 # --- the tab, router and templates ---------------------------------------------------------
@@ -316,25 +355,103 @@ def test_tab_shown_when_configured(configured_client: TestClient) -> None:
     assert "Add web novel" in page.text
 
 
-def test_tab_load_catches_up_a_finished_import(
+def test_tab_load_does_not_wait_for_lncrawl(
     configured_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake = FakeClient(
-        make_epub(title="CaughtUp", series=None),
-        {"job-fetch": _done("job-fetch", novel_id="nv1"), "job-render": _done("job-render")},
-    )
+    """A slow or unreachable lncrawl must not hold up the tab: the page only renders, and each
+    running card polls its status once right after loading, then every few seconds."""
+    fake = FakeClient(make_epub(), {"job-fetch": _running("job-fetch", 10)})
     _use(monkeypatch, fake)
     app = configured_client.app
     with app.state.sessionmaker() as db:
         user = db.scalar(select(User))
         rid = webnovels.start_import(db, app.state.settings, user, URL).id
 
-    # Load the tab without ever hitting the status poll — as if returning after leaving.
-    configured_client.get("/webnovels")
-    with app.state.sessionmaker() as db:
-        record = db.get(WebnovelImport, rid)
-        assert record.state == "ready"
-        assert db.get(Book, record.book_id).title == "CaughtUp"
+    def unreachable(job_id: str) -> Job:
+        raise AssertionError("the page asked lncrawl")
+
+    monkeypatch.setattr(fake, "job", unreachable)
+    page = configured_client.get("/webnovels").text
+    assert f'hx-get="/webnovels/{rid}/status" hx-trigger="load, every 10s"' in page
+
+    monkeypatch.setattr(fake, "job", lambda job_id: _running(job_id, 20))
+    card = configured_client.get(f"/webnovels/{rid}/status").text
+    assert 'hx-trigger="every 10s"' in card  # a polled card doesn't poll again at once
+
+
+def test_the_card_links_the_source_and_dates_the_log(
+    configured_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rid = _import_one(configured_client, monkeypatch, make_epub(series=None))
+    page = configured_client.get("/webnovels").text
+    assert f'href="{URL}" target="_blank" rel="noopener noreferrer"' in page
+    with configured_client.app.state.sessionmaker() as db:
+        first_line = db.get(WebnovelImport, rid).log.splitlines()[0]
+    assert re.match(r"\d{4}-\d\d-\d\d \d\d:\d\d Queued the crawl\.", first_line)
+
+
+# --- trying again --------------------------------------------------------------------------
+
+
+def test_a_failed_import_can_be_tried_again(
+    configured_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeClient(
+        make_epub(title="Second Try", series=None),
+        {"job-fetch": _failed("job-fetch", "script.evaluate did not answer within 30s")},
+    )
+    _use(monkeypatch, fake)
+    configured_client.post("/webnovels", data={"url": URL}, follow_redirects=False)
+    with configured_client.app.state.sessionmaker() as db:
+        rid = db.scalar(select(WebnovelImport.id))
+    assert _advance_to_done(configured_client, rid).state == "failed"
+    page = configured_client.get("/webnovels").text
+    assert f"/webnovels/{rid}/retry" in page and "Try again" in page
+
+    fake.jobs = {"job-fetch": _done("job-fetch", novel_id="nv1"), "job-render": _done("job-render")}
+    resp = configured_client.post(f"/webnovels/{rid}/retry", follow_redirects=False)
+    assert resp.status_code == 303
+    assert fake.submitted.count(("fetch", URL)) == 2
+    record = _advance_to_done(configured_client, rid)
+    assert record.state == "ready"
+    assert "Trying again." in record.log
+
+
+def test_trying_again_continues_from_what_lncrawl_already_has(
+    configured_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A failed update of a known novel runs fetch-latest again, not a whole new crawl.
+    rid = _import_one(configured_client, monkeypatch, make_chapter_epub("Serial", chapters=3))
+    fake = FakeClient(make_epub(), {"job-latest": _failed("job-latest", "timed out")})
+    _use(monkeypatch, fake)
+    configured_client.post(f"/webnovels/{rid}/refresh", follow_redirects=False)
+    assert _advance_to_done(configured_client, rid).state == "failed"
+    configured_client.post(f"/webnovels/{rid}/retry", follow_redirects=False)
+    assert fake.submitted == [("latest", "nv1"), ("latest", "nv1")]
+
+    # A failed link reads the source again, without crawling its chapters.
+    book_id = upload(configured_client, "local.epub", make_epub(title="L", series=None)).json()[
+        "id"
+    ]
+    fake2 = FakeClient(make_epub(), {"job-fetch": _failed("job-fetch", "blocked")})
+    _use(monkeypatch, fake2)
+    configured_client.post(f"/books/{book_id}/link", data={"url": URL}, follow_redirects=False)
+    with configured_client.app.state.sessionmaker() as db:
+        lid = db.scalar(select(WebnovelImport.id).where(WebnovelImport.book_id == book_id))
+    assert _advance_to_done(configured_client, lid).state == "failed"
+    configured_client.post(f"/webnovels/{lid}/retry", follow_redirects=False)
+    assert fake2.submitted == [("fetch-details", URL), ("fetch-details", URL)]
+
+
+def test_only_failed_or_canceled_imports_are_retried(
+    configured_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rid = _import_one(configured_client, monkeypatch, make_epub(series=None))
+    fake = FakeClient(make_epub(), {})
+    _use(monkeypatch, fake)
+    configured_client.post(f"/webnovels/{rid}/retry", follow_redirects=False)
+    assert fake.submitted == []
+    assert f"/webnovels/{rid}/retry" not in configured_client.get("/webnovels").text
 
 
 def test_add_then_poll_renders_cards_and_imports(
@@ -417,7 +534,7 @@ def test_link_existing_book_enables_updates(
     ]
     fake = FakeClient(
         make_chapter_epub("Local", 4),
-        {"job-fetch": _done("job-fetch", novel_id="nv9"), "job-render": _done("job-render")},
+        {"job-fetch": _done("job-fetch", novel_id="nv9"), "job-latest": _done("job-latest")},
     )
     _use(monkeypatch, fake)
 
@@ -433,6 +550,9 @@ def test_link_existing_book_enables_updates(
     assert record.state == "ready"
     assert record.book_id == book_id
     assert record.novel_id == "nv9"
+    # Linking reads only the source's chapter list, then lets fetch-latest download what
+    # lncrawl doesn't have yet (and build the EPUB), instead of crawling the whole novel again.
+    assert fake.submitted == [("fetch-details", URL), ("latest", "nv9")]
     page = configured_client.get(f"/books/{book_id}").text
     assert f"/webnovels/{rid}/refresh" in page
 
@@ -477,7 +597,7 @@ def test_relinking_after_a_failed_link_is_allowed(
     # Second link succeeds: the stale failed record is replaced, no "already linked" error.
     fake2 = FakeClient(
         make_chapter_epub("Local", 4),
-        {"job-fetch": _done("job-fetch", novel_id="nv9"), "job-render": _done("job-render")},
+        {"job-fetch": _done("job-fetch", novel_id="nv9"), "job-latest": _done("job-latest")},
     )
     _use(monkeypatch, fake2)
     resp = configured_client.post(

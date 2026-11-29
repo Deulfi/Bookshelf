@@ -51,6 +51,35 @@ files in `<data dir>/reader/` (`layout.json`, `settings.json`, `themes.json`; ad
   copyright, contents, dedication, and similar are not counted. The book page's "Chapter x of y"
   still counts every table-of-contents entry.
 
+## Rename an account (for example when switching to header auth)
+
+With `BOOKSHELF_AUTH=header`, Bookshelf signs in the account whose username is the name your proxy
+sends, lowercased. If there is none, it creates a new, empty one (an admin only if it is the first
+account). To keep using an existing account such as `admin`, rename it to the proxy's name. There
+is no rename button; these commands do it in the Docker container (here named `bookshelf`, with
+the proxy sending `alice`). Make a copy of `/data` first, or at least of `/data/bookshelf.db`.
+
+1. List the accounts. If the first header login already created an empty `alice`, delete it under
+   *Settings → Users* while signed in as `admin` (usernames are unique).
+
+   ```sh
+   docker exec bookshelf python -c "import sqlite3; print(sqlite3.connect('/data/bookshelf.db').execute('select id, username, is_admin from users').fetchall())"
+   ```
+
+2. Rename the account, then its web reader settings file (the only thing stored by name;
+   books, progress, sessions and statistics belong to the account's id and move with it).
+
+   ```sh
+   docker exec bookshelf python -c "import sqlite3; c = sqlite3.connect('/data/bookshelf.db'); c.execute(\"update users set username = 'alice' where username = 'admin'\"); c.commit()"
+   docker exec bookshelf sh -c "mv /data/reader/users/admin.json /data/reader/users/alice.json 2>/dev/null; true"
+   ```
+
+3. Enter the new username in KOReader (progress sync, OPDS catalog, WebDAV) and Readest. Devices
+   always sign in with username and password, even in header mode; the password stays the same.
+
+The new name must be lowercase and use only letters, digits and `. _ @ -` (up to 64 characters),
+because the proxy's name is lowercased before it is matched. An email address works.
+
 ## Environment
 
 `BOOKSHELF_DATA_DIR` (default `./data`, `/data` in the image) and `BOOKSHELF_PORT` (default `8080`)

@@ -17,6 +17,7 @@ import re
 import zipfile
 from dataclasses import dataclass, field
 from functools import lru_cache
+from pathlib import Path
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
@@ -169,8 +170,11 @@ def outline_of(storage: Storage, book: Book) -> Outline | None:
     if book.format != "epub":
         return None
     path = storage.find_book_file(book)
-    if path is None:
-        return None
+    return None if path is None else outline_of_path(path)
+
+
+def outline_of_path(path: Path) -> Outline | None:
+    """``outline_of`` for an EPUB file that isn't (yet) a book's, e.g. a download to compare."""
     try:
         stat = path.stat()
         outline = _outline(str(path), stat.st_mtime_ns, stat.st_size)

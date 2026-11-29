@@ -1,8 +1,9 @@
 """The Web novels tab: fetch novels from a remote lncrawl server and keep them updated.
 
 Thin HTTP layer over ``services.webnovels``. Adding a novel submits a crawl and returns at
-once; the tab polls ``/webnovels/{id}/status`` (htmx, every 30s) to advance each import and
-render its banner, so no work blocks a request for long."""
+once; each running card polls ``/webnovels/{id}/status`` (htmx: once when the tab loads, then
+every few seconds) to advance its import and render its banner. The tab itself never waits for
+lncrawl, so a busy or unreachable server can't hold up the page."""
 
 from __future__ import annotations
 
@@ -44,11 +45,8 @@ def _page(
 
 
 @router.get("/webnovels")
-def webnovels_page(
-    request: Request, db: DB, user: CurrentUser, storage: AppStorage, settings: AppSettings
-) -> Response:
-    # Pick up imports that finished on lncrawl while the tab (and its polling) was closed.
-    webnovels.catch_up(db, storage, settings, user)
+def webnovels_page(request: Request, db: DB, user: CurrentUser, settings: AppSettings) -> Response:
+    # Running imports catch up through their cards, which poll once as soon as the page loads.
     return _page(request, db, user, settings)
 
 
@@ -97,6 +95,24 @@ def refresh_webnovel(
         raise HTTPException(status_code=404, detail="Web novel not found.")
     try:
         webnovels.start_refresh(db, settings, user, record)
+    except webnovels.WebnovelError as exc:
+        return _page(request, db, user, settings, error=str(exc), status_code=422)
+    return RedirectResponse("/webnovels", status_code=303)
+
+
+@router.post("/webnovels/{import_id}/retry")
+def retry_webnovel(
+    request: Request,
+    db: DB,
+    user: CurrentUser,
+    settings: AppSettings,
+    import_id: int,
+) -> Response:
+    record = webnovels.get_import(db, user, import_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Web novel not found.")
+    try:
+        webnovels.retry_import(db, settings, user, record)
     except webnovels.WebnovelError as exc:
         return _page(request, db, user, settings, error=str(exc), status_code=422)
     return RedirectResponse("/webnovels", status_code=303)

@@ -28,7 +28,7 @@
 {% if imports %}
 <div class="webnovel-list">
   {% for item in imports %}
-    {% include "partials/webnovel_card.html" %}
+    {% with poll_now = true %}{% include "partials/webnovel_card.html" %}{% endwith %}
   {% endfor %}
 </div>
 {% else %}

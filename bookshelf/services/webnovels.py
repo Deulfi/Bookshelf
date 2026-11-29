@@ -47,7 +47,7 @@ from sqlalchemy.orm import Session
 from ..config import Settings
 from ..models import Book, User, WebnovelImport
 from ..storage import Storage
-from . import library
+from . import chapters, library
 
 MAX_URL_LENGTH = 500  # the URL is stored as the title until lncrawl reports the real one
 
@@ -224,9 +224,10 @@ class WebnovelClient:
 
     # -- submitting jobs ----------------------------------------------------------------------
 
-    def submit_fetch(self, url: str) -> str:
-        """Start crawling a novel and its chapters. Returns the job id to poll."""
-        job = self._json("POST", "/api/job/create/fetch-novels", {"urls": [url], "full": True})
+    def submit_fetch(self, url: str, *, full: bool = True) -> str:
+        """Start crawling a novel: with ``full``, its chapters too; without, only its details
+        and chapter list (quick). Returns the job id to poll."""
+        job = self._json("POST", "/api/job/create/fetch-novels", {"urls": [url], "full": full})
         return str(_field(job, "id"))
 
     def submit_make_epub(self, novel_id: str) -> str:
@@ -236,7 +237,8 @@ class WebnovelClient:
         return str(_field(job, "id"))
 
     def submit_fetch_latest(self, novel_id: str) -> str:
-        """Refresh metadata, pull new chapters and re-render, in one job (the refresh button)."""
+        """Refresh metadata, download every chapter lncrawl has no text for yet and render a
+        fresh EPUB, in one job (the refresh button, and the second step of linking a book)."""
         payload = {"novel_id": novel_id}
         job = self._json("POST", "/api/job/create/fetch-latest", payload)
         return str(_field(job, "id"))
@@ -346,8 +348,16 @@ class WebnovelClient:
 #
 # A web novel runs through its lncrawl jobs entirely in that server; Bookshelf tracks one
 # WebnovelImport row and advances it a step at a time, driven by the Webnovels tab polling
-# ``advance`` every 30s. No background threads: each poll is a quick request that checks the
-# current job and, when it finishes, either starts the next one or imports the finished EPUB.
+# ``advance`` (once when the tab loads, then every few seconds). No background threads: each poll
+# is a quick request that checks the current job and, when it finishes, either starts the next
+# one or imports the finished EPUB. Loading the tab itself never waits for lncrawl.
+#
+# Stages (``WebnovelImport.stage``), each one lncrawl job:
+#   fetch   a new novel: crawl it with all chapters, then -> render
+#   render  build the EPUB, then import it
+#   link    an existing book: read only the novel's details and chapter list, then -> update,
+#           so chapters lncrawl already has are not crawled again
+#   update  fetch-latest: missing chapters and a fresh EPUB, then import it
 
 _LOG_LINES = 50
 
@@ -453,7 +463,7 @@ def link_book(db: Session, settings: Settings, user: User, book: Book, url: str)
         db.flush()
     client = _client_or_error(settings)
     with client:
-        job_id = client.submit_fetch(url)
+        job_id = client.submit_fetch(url, full=False)
     record = WebnovelImport(
         user_id=user.id,
         book_id=book.id,
@@ -461,7 +471,7 @@ def link_book(db: Session, settings: Settings, user: User, book: Book, url: str)
         title=book.title,
         job_id=job_id,
         state="running",
-        stage="fetch",
+        stage="link",
     )
     _log(record, "Linking to the web source.")
     db.add(record)
@@ -482,8 +492,29 @@ def start_refresh(
         job_id = client.submit_fetch_latest(record.novel_id)
     record.job_id = job_id
     record.state = "running"
-    record.stage = "render"
+    record.stage = "update"
     _log(record, "Checking for new chapters.")
+    db.commit()
+    return record
+
+
+def retry_import(
+    db: Session, settings: Settings, user: User, record: WebnovelImport
+) -> WebnovelImport:
+    """Start a failed or canceled import again from where it can pick up: a novel lncrawl
+    already knows is updated (fetch-latest), a book being linked reads its source again, and a
+    new novel is crawled again (lncrawl skips the chapters it already downloaded)."""
+    if record.state not in ("failed", "canceled"):
+        return record
+    if record.novel_id:
+        return start_refresh(db, settings, user, record)
+    client = _client_or_error(settings)
+    linking = record.book_id is not None
+    with client:
+        record.job_id = client.submit_fetch(record.source_url, full=not linking)
+    record.state = "running"
+    record.stage = "link" if linking else "fetch"
+    _log(record, "Trying again.")
     db.commit()
     return record
 
@@ -510,6 +541,8 @@ def advance(
                 return record
             if record.stage == "fetch":
                 _after_fetch(db, record, client, job)
+            elif record.stage == "link":
+                _after_link(db, record, client, job)
             else:
                 _ingest(db, storage, settings, user, record, client)
     except WebnovelUnavailable:
@@ -520,20 +553,6 @@ def advance(
     except WebnovelError as exc:
         _fail(db, record, str(exc))
     return record
-
-
-def catch_up(db: Session, storage: Storage, settings: Settings, user: User) -> None:
-    """Advance every running import as far as it can go now. Called when the Web novels tab
-    loads, so a crawl that finished on lncrawl while the tab was closed is picked up at once
-    instead of waiting for the next poll (polling only runs while the tab is open)."""
-    for record in list_imports(db, user):
-        if record.state != "running":
-            continue
-        for _ in range(6):  # fetch -> render -> download is a few steps; bounded for safety
-            before = (record.state, record.stage, record.job_id)
-            advance(db, storage, settings, user, record)
-            if record.state != "running" or (record.state, record.stage, record.job_id) == before:
-                break
 
 
 def _client_or_error(settings: Settings) -> WebnovelClient:
@@ -555,6 +574,18 @@ def _after_fetch(db: Session, record: WebnovelImport, client: WebnovelClient, jo
     db.commit()
 
 
+def _after_link(db: Session, record: WebnovelImport, client: WebnovelClient, job: Job) -> None:
+    novel_id = job.novel_id or record.novel_id
+    if not novel_id:
+        _fail(db, record, "The source was read without a novel id.")
+        return
+    record.novel_id = novel_id
+    record.job_id = client.submit_fetch_latest(novel_id)
+    record.stage = "update"
+    _log(record, "Found the novel; fetching the chapters lncrawl doesn't have yet.")
+    db.commit()
+
+
 def _ingest(
     db: Session,
     storage: Storage,
@@ -571,7 +602,7 @@ def _ingest(
             if record.book_id is None:
                 _create_book(db, storage, settings, user, record, artifact.file_name, handle)
             else:
-                _replace_book(db, storage, settings, record, artifact.file_name, handle)
+                _replace_book(db, storage, settings, record, artifact.file_name, handle, temp)
     finally:
         temp.unlink(missing_ok=True)
 
@@ -609,26 +640,59 @@ def _replace_book(
     record: WebnovelImport,
     filename: str,
     handle: Any,
+    path: Path,
 ) -> None:
     book = db.get(Book, record.book_id)
     if book is None:
         _fail(db, record, "The book is no longer in your library.")
+        return
+    record.title = book.title
+    old = chapters.outline_of(storage, book)
+    new = chapters.outline_of_path(path)
+    if old is not None and new is not None and old.spine_sizes == new.spine_sizes:
+        # lncrawl renders a new EPUB on every update. When its chapters are the same as the
+        # book's, keep the current file: a new one would only change the document hash, which
+        # makes e-readers download the book again.
+        _finish(db, record, f"No new chapters ({_chapters(new.chapter_total)}).")
         return
     try:
         library.replace_file(
             db, storage, book, filename, handle, max_bytes=settings.max_upload_bytes
         )
     except library.LibraryError as exc:
-        # The fresh EPUB may be identical (no new chapters) — not a failure.
-        record.title = book.title
+        # The fresh EPUB may be identical (no new chapters): not a failure.
         _finish(db, record, str(exc))
         return
-    record.title = book.title
-    _finish(db, record, "Updated with the latest chapters.")
+    _finish(db, record, _update_message(old, new))
+
+
+def _chapters(count: int) -> str:
+    return f"{count} chapter{'s' if count != 1 else ''}"
+
+
+def _update_message(old: chapters.Outline | None, new: chapters.Outline | None) -> str:
+    """What an update brought, as far as the two files' tables of contents tell."""
+    if old is None or new is None:
+        return "Updated the book with a new EPUB."
+    added = new.chapter_total - old.chapter_total
+    if added > 0:
+        return f"Added {_chapters(added)} (now {new.chapter_total})."
+    if added < 0:
+        return (
+            f"Updated; the source now has {_chapters(new.chapter_total)} (was {old.chapter_total})."
+        )
+    return f"Updated the existing chapters; no new ones ({_chapters(new.chapter_total)})."
+
+
+_STAGE_LABELS = {
+    "fetch": "Crawling chapters",
+    "link": "Reading the source",
+    "update": "Checking for new chapters",
+}
 
 
 def _running_message(record: WebnovelImport, job: Job) -> str:
-    what = "Crawling chapters" if record.stage == "fetch" else "Building the EPUB"
+    what = _STAGE_LABELS.get(record.stage, "Building the EPUB")
     return f"{what}… {job.progress}%"[:500]
 
 
@@ -649,7 +713,7 @@ def _fail(db: Session, record: WebnovelImport, message: str) -> None:
 
 def _log(record: WebnovelImport, message: str) -> None:
     record.message = message[:500]
-    stamp = datetime.now(UTC).strftime("%H:%M")
+    stamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M")
     lines = record.log.splitlines() if record.log else []
     lines.append(f"{stamp} {message}")
     record.log = "\n".join(lines[-_LOG_LINES:])[:4000]

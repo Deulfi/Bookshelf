@@ -917,3 +917,6 @@ code:not(.copy-value) { padding: 1px 6px; border-radius: 6px; background: var(--
 .le-status.le-error { color: var(--danger); }
 .howto.advanced { margin-top: 4px; }
 .howto.advanced .form { margin: 12px 0; }
+
+/* Web novels: long source URLs wrap instead of widening the card on phones */
+.webnovel-item a.mono { overflow-wrap: anywhere; }
