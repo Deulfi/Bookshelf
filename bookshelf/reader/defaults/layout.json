@@ -8,5 +8,8 @@
     { "id": "progress-popover" },
     "spacer",
     "next-chapter"
-  ]
+  ],
+  "status": { "show": "always" },
+  "statusTop": ["chapter-title", "spacer", "time"],
+  "statusBottom": ["page-counter", "spacer", "progress-text"]
 }

@@ -184,6 +184,7 @@ def replace_file(
         relative = storage.replace_book_file(book, temp_path, fmt)
         _switch_to_file(
             db,
+            storage,
             book,
             relative=relative,
             fmt=fmt,
@@ -191,14 +192,12 @@ def replace_file(
             document_hash=document_hash,
             filename=filename,
         )
-        book.spine_length = _spine_length(storage, book)
-        db.commit()
         return book
     finally:
         temp_path.unlink(missing_ok=True)
 
 
-def refresh_from_disk(db: Session, book: Book, path: Path) -> bool:
+def refresh_from_disk(db: Session, storage: Storage, book: Book, path: Path) -> bool:
     """A scan found ``book``'s file changed in place (a new version copied over it): take over
     its new hash like ``replace_file``. False if it turned out unchanged."""
     document_hash = partial_md5(path)
@@ -211,6 +210,7 @@ def refresh_from_disk(db: Session, book: Book, path: Path) -> bool:
     _check_hash_is_free(db, book, document_hash)
     _switch_to_file(
         db,
+        storage,
         book,
         relative=book.file_path,
         fmt=book.format,
@@ -233,6 +233,7 @@ def _check_hash_is_free(db: Session, book: Book, document_hash: str) -> None:
 
 def _switch_to_file(
     db: Session,
+    storage: Storage,
     book: Book,
     *,
     relative: str,
@@ -244,10 +245,16 @@ def _switch_to_file(
     """Point ``book`` at its new file and move everything keyed by the old KOReader document
     IDs (position, web reader and Readest time, sessions) to the new ones, so devices that sync
     the new file continue where the old one was. KOReader's own statistics stay with the old
-    file, as they do in KOReader."""
+    file, as they do in KOReader.
+
+    A moved position keeps its place (an XPointer names a file and a paragraph, which a web
+    novel's new version still has), but its percentage was measured on the old file: a book
+    read to the end at 151 chapters is not finished at 166. So it is measured again."""
     new_name = filename_md5(filename)
-    progress.move_progress(db, book.user_id, book.partial_md5, document_hash)
-    progress.move_progress(db, book.user_id, book.filename_md5, new_name)
+    moved = [
+        progress.move_progress(db, book.user_id, book.partial_md5, document_hash),
+        progress.move_progress(db, book.user_id, book.filename_md5, new_name),
+    ]
     reading_stats.move_document(db, book.user_id, book.partial_md5, document_hash)
     book.file_path = relative
     book.format = fmt
@@ -255,6 +262,13 @@ def _switch_to_file(
     book.partial_md5 = document_hash
     book.filename_md5 = new_name
     book.original_filename = filename
+    outline = chapters.outline_of(storage, book)
+    book.spine_length = outline.spine_length if outline else None
+    if outline is not None:
+        for record in moved:
+            fraction = chapters.fraction_of(outline, record.progress) if record else None
+            if record is not None and fraction is not None:
+                record.percentage = fraction
     db.commit()
 
 
@@ -343,7 +357,7 @@ def sync_library(
         seen_files += 1
         relative = path.relative_to(root).as_posix()
         if relative in known_paths:
-            _refresh_if_changed(db, path, *known_paths[relative], now=now, log=log)
+            _refresh_if_changed(db, storage, path, *known_paths[relative], now=now, log=log)
             continue
         try:
             if now - path.stat().st_mtime < SETTLE_SECONDS:
@@ -369,6 +383,7 @@ def sync_library(
 
 def _refresh_if_changed(
     db: Session,
+    storage: Storage,
     path: Path,
     book_id: int,
     size: int,
@@ -381,7 +396,7 @@ def _refresh_if_changed(
         if stat.st_size == size or now - stat.st_mtime < SETTLE_SECONDS:
             return
         book = db.get(Book, book_id)
-        if book is not None and refresh_from_disk(db, book, path) and log:
+        if book is not None and refresh_from_disk(db, storage, book, path) and log:
             log(f"updated #{book.id} “{book.title}”: the file changed ({book.file_path})")
     except (LibraryError, OSError) as error:
         db.rollback()

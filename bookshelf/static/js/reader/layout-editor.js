@@ -1,12 +1,22 @@
 // Bar editor for the web reader, used on the settings page (Settings → Web reader) and inside
 // the reader (the "bar-editor" element / "Arrange bars" in the reader settings). Drag elements
-// from "Available elements" into the top or bottom bar and drag them to reorder; arrow and
-// remove buttons do the same without dragging. Saves the "layout" part of the user's reader
-// config file. A small mockup of both bars sits on top and follows every edit.
-import { catalog, loadPlugins } from './elements/index.js'
+// from "Available elements" into the top or bottom bar, or into one of the two status lines
+// (thin always-on text next to the book), and drag them to reorder; arrow and remove buttons do
+// the same without dragging. Saves the "layout" part of the user's reader config file. A small
+// mockup of the bars and lines sits on top and follows every edit.
+import { catalog, isRepeatable, loadPlugins } from './elements/index.js'
 
 const DRAG_THRESHOLD = 6
-const BARS = [['top', 'Top bar'], ['bottom', 'Bottom bar']]
+// Screen order: the ↑/↓ chip buttons move an element to the strip above or below.
+const BARS = [
+    ['top', 'Top bar'],
+    ['statusTop', 'Top status line'],
+    ['statusBottom', 'Bottom status line'],
+    ['bottom', 'Bottom bar'],
+]
+const BAR_NAMES = BARS.map(([bar]) => bar)
+const TITLES = Object.fromEntries(BARS)
+const isLine = bar => bar.startsWith('status')
 
 const h = (tag, attrs = {}, ...children) => {
     const el = document.createElement(tag)
@@ -28,9 +38,15 @@ const serialize = list => list.map(({ id, ...options }) =>
     Object.keys(options).length ? { id, ...options } : id)
 
 function fromConfig(config) {
+    const lists = Object.fromEntries(BAR_NAMES.map(bar => [bar, normalize(config[bar])]))
+    // Like the reader: a single-use element already in a bar is left out of the status lines
+    // (the default lines merged with an older custom bar layout can name it twice).
+    const inBars = new Set([...lists.top, ...lists.bottom].map(item => item.id))
+    for (const bar of BAR_NAMES.filter(isLine))
+        lists[bar] = lists[bar].filter(item => isRepeatable(item.id) || !inBars.has(item.id))
     return {
-        top: normalize(config.top),
-        bottom: normalize(config.bottom),
+        ...lists,
+        status: { show: 'always', ...config.status },
         autohide: { enabled: true, delayMs: 3500, tapZone: 0.18, immersive: true, ...config.autohide },
         chapterFlow: { overscrollPx: 160, ...config.chapterFlow },
     }
@@ -63,7 +79,7 @@ export async function mountLayoutEditor(root, {
 } = {}) {
     const instance = ++editors
     let elements = new Map() // id -> catalog entry
-    let layout // { top: [{id, ...options}], bottom: [...], autohide: {}, chapterFlow: {} }
+    let layout // { top: [{id, ...options}], bottom, statusTop, statusBottom, status, autohide, chapterFlow }
     let limits = {}
     let openOptions = null // { bar, index } of the chip whose options are shown
     let dirty = false
@@ -79,8 +95,8 @@ export async function mountLayoutEditor(root, {
     if (toolbarStatus) toolbarStatus.textContent = ''
 
     const current = () => ({
-        top: serialize(layout.top),
-        bottom: serialize(layout.bottom),
+        ...Object.fromEntries(BAR_NAMES.map(bar => [bar, serialize(layout[bar])])),
+        status: { ...layout.status },
         autohide: { ...layout.autohide },
         chapterFlow: { ...layout.chapterFlow },
     })
@@ -103,12 +119,14 @@ export async function mountLayoutEditor(root, {
             }, expanded ? 'Close the bar editor' : 'Edit bars'),
             dirty ? h('span', { class: 'small muted' }, 'Unsaved changes') : null))
         if (expanded) parts.push(
-            ...BARS.map(([bar, title]) => h('div', { class: 'le-bar' },
+            ...BARS.map(([bar, title]) => h('div', { class: `le-bar le-bar-${bar}${isLine(bar) ? ' le-bar-line' : ''}` },
                 h('div', { class: 'le-bar-head' }, h('h3', {}, title),
                     h('span', { class: 'muted small' }, `${layout[bar].length} element${layout[bar].length === 1 ? '' : 's'}`)),
                 h('ol', { class: 'le-strip', 'data-bar': bar, 'aria-label': title },
                     layout[bar].length ? layout[bar].map((item, index) => chip(bar, index, item))
-                        : h('li', { class: 'le-empty' }, 'Empty: this bar is hidden. Drag elements here.')),
+                        : h('li', { class: 'le-empty' }, isLine(bar)
+                            ? 'Empty: no status line here. Drag elements here.'
+                            : 'Empty: this bar is hidden. Drag elements here.')),
                 openOptions?.bar === bar ? optionsForm(bar, openOptions.index) : null,
             )),
             palette(),
@@ -132,7 +150,7 @@ export async function mountLayoutEditor(root, {
 
     const PREVIEW_TEXT = {
         'title': 'Book title', 'chapter-title': 'Chapter title', 'progress-text': '42%',
-        'chapter-counter': 'Ch. 3/12', 'page-counter': '3/12',
+        'chapter-counter': 'Ch. 3/12', 'page-counter': '3/12', 'time': '12:34', 'battery': '87%',
     }
 
     function mockItem(item) {
@@ -153,15 +171,18 @@ export async function mountLayoutEditor(root, {
 
     function mockBar(bar) {
         const list = layout[bar]
-        return h('div', { class: `le-pv-bar le-pv-${bar}${list.length ? '' : ' is-empty'}` },
+        if (isLine(bar) && !list.length) return null // no status line: nothing between bar and book
+        return h('div', { class: `le-pv-bar le-pv-${bar}${isLine(bar) ? ' le-pv-line' : ''}${list.length ? '' : ' is-empty'}` },
             list.length ? list.map(mockItem)
                 : h('span', { class: 'le-pv-text' }, 'hidden'))
     }
 
     function mockup() {
-        return h('div', { class: 'le-preview', 'aria-label': 'Preview of the reader bars', role: 'img' },
+        return h('div', { class: 'le-preview', 'aria-label': 'Preview of the reader bars and status lines', role: 'img' },
             mockBar('top'),
+            mockBar('statusTop'),
             h('div', { class: 'le-pv-page', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')),
+            mockBar('statusBottom'),
             mockBar('bottom'))
     }
 
@@ -172,7 +193,10 @@ export async function mountLayoutEditor(root, {
         const hasOptions = (elements.get(item.id)?.options ?? []).length > 0
         const list = layout[bar]
         const isOpen = openOptions?.bar === bar && openOptions.index === index
-        const other = bar === 'top' ? 'bottom' : 'top'
+        const position = BAR_NAMES.indexOf(bar)
+        const above = BAR_NAMES[position - 1]
+        const below = BAR_NAMES[position + 1]
+        const lower = name => TITLES[name].toLowerCase()
         return h('li', {
             class: `le-chip${known ? '' : ' is-unknown'}${item.id === 'spacer' ? ' is-spacer' : ''}${isOpen ? ' is-open' : ''}`,
             'data-index': index,
@@ -184,9 +208,14 @@ export async function mountLayoutEditor(root, {
                     onclick: () => move(bar, index, index - 1) }, '‹'),
                 h('button', { type: 'button', class: 'le-tool', 'aria-label': `Move ${labelOf(item.id)} right`, disabled: index === list.length - 1,
                     onclick: () => move(bar, index, index + 1) }, '›'),
-                h('button', { type: 'button', class: 'le-tool', 'aria-label': `Move ${labelOf(item.id)} to the ${other} bar`,
-                    title: `Move to the ${other} bar`,
-                    onclick: () => transfer({ bar, index }, other, Infinity) }, bar === 'top' ? '↓' : '↑'),
+                h('button', { type: 'button', class: 'le-tool', disabled: !above,
+                    'aria-label': above ? `Move ${labelOf(item.id)} to the ${lower(above)}` : undefined,
+                    title: above ? `Move to the ${lower(above)}` : undefined,
+                    onclick: () => transfer({ bar, index }, above, Infinity) }, '↑'),
+                h('button', { type: 'button', class: 'le-tool', disabled: !below,
+                    'aria-label': below ? `Move ${labelOf(item.id)} to the ${lower(below)}` : undefined,
+                    title: below ? `Move to the ${lower(below)}` : undefined,
+                    onclick: () => transfer({ bar, index }, below, Infinity) }, '↓'),
                 hasOptions ? h('button', { type: 'button', class: 'le-tool', 'aria-label': `Options for ${labelOf(item.id)}`, 'aria-expanded': String(isOpen),
                     onclick: () => { openOptions = isOpen ? null : { bar, index }; render() } }, '⚙') : null,
                 h('button', { type: 'button', class: 'le-tool le-remove', 'aria-label': `Remove ${labelOf(item.id)}`,
@@ -195,7 +224,7 @@ export async function mountLayoutEditor(root, {
         )
     }
 
-    const used = id => layout.top.some(i => i.id === id) || layout.bottom.some(i => i.id === id)
+    const used = id => BAR_NAMES.some(bar => layout[bar].some(i => i.id === id))
 
     function palette() {
         return h('div', { class: 'le-palette-wrap' },
@@ -204,7 +233,7 @@ export async function mountLayoutEditor(root, {
                 [...elements.values()].map(entry => {
                     const taken = !entry.repeatable && used(entry.id)
                     return h('li', { class: `le-chip le-source${taken ? ' is-used' : ''}` },
-                        h('span', { class: 'le-handle', title: describe(entry.id) + (taken ? ' (already in a bar)' : ''),
+                        h('span', { class: 'le-handle', title: describe(entry.id) + (taken ? ' (already in a bar or status line)' : ''),
                             onpointerdown: taken ? null : e => startDrag(e, { palette: entry.id }) },
                             entry.label, entry.plugin ? h('small', { class: 'le-badge' }, 'plugin') : null),
                         h('span', { class: 'le-chip-tools' },
@@ -214,7 +243,7 @@ export async function mountLayoutEditor(root, {
                                 'aria-label': `Add ${entry.label} to the bottom bar`, onclick: () => add('bottom', entry.id) }, '↓'),
                         ))
                 })),
-            h('p', { class: 'small muted' }, 'Drop a chip back here to remove it from its bar. Plugins placed in the server’s ',
+            h('p', { class: 'small muted' }, 'Drop a chip back here to remove it. Status lines show small text in the reading colours, also while the bars are hidden. Plugins placed in the server’s ',
                 h('code', {}, 'reader/plugins/'), ' folder appear here automatically.'),
         )
     }
@@ -283,6 +312,11 @@ export async function mountLayoutEditor(root, {
                 h('input', { type: 'checkbox', checked: autohide.immersive !== false,
                     onchange: e => { autohide.immersive = e.target.checked; markDirty() } }),
                 'Full screen while reading (phones and installed app)'),
+            h('div', { class: 'le-option' }, h('label', { for: `${uid}-status` }, 'Show the status lines'),
+                h('select', { class: 'input', id: `${uid}-status`,
+                    onchange: e => { layout.status.show = e.target.value; markDirty() } },
+                    h('option', { value: 'always', selected: layout.status.show !== 'fullscreen' }, 'Always'),
+                    h('option', { value: 'fullscreen', selected: layout.status.show === 'fullscreen' }, 'In full screen'))),
             h('div', { class: 'le-option' }, h('label', { for: `${uid}-delay` }, 'Hide after (seconds)'),
                 h('input', { class: 'input', id: `${uid}-delay`, type: 'number', min: delayMin / 1000, max: delayMax / 1000, step: 0.5,
                     value: (autohide.delayMs ?? 3500) / 1000, oninput: number('autohide', 'delayMs', 1000) })),
@@ -326,8 +360,12 @@ export async function mountLayoutEditor(root, {
 
     function transfer(source, bar, at) {
         const [item] = layout[source.bar].splice(source.index, 1)
-        let index = Math.min(at, layout[bar].length)
+        // `at` counts the list as it was, with the moved chip still in it: within one strip, a
+        // target after the chip shifts down by one. Clamp only afterwards, or a drop at the very
+        // end lands one place short.
+        let index = at
         if (source.bar === bar && source.index < index) index -= 1
+        index = Math.min(index, layout[bar].length)
         layout[bar].splice(Math.max(0, index), 0, item)
         openOptions = null
         changed()
@@ -447,7 +485,7 @@ export async function mountLayoutEditor(root, {
     }
 
     async function resetToDefault() {
-        if (!confirm('Reset both bars and their behaviour to the defaults?')) return
+        if (!confirm('Reset the bars, the status lines and their behaviour to the defaults?')) return
         try {
             const data = await send({ layout: null })
             openOptions = null

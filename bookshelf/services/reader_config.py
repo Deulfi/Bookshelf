@@ -53,6 +53,11 @@ LAYOUT_NUMBERS = {
 }
 
 
+# The element lists of a layout: the two bars and the two status lines between them and the book.
+LAYOUT_LISTS = ("top", "bottom", "statusTop", "statusBottom")
+STATUS_SHOW = ("always", "fullscreen")
+
+
 class ReaderConfigError(Exception):
     """Invalid reader configuration or preferences; the message is shown to the user."""
 
@@ -127,7 +132,7 @@ def validate_override(data: Any) -> None:
     if "layout" in data:
         layout = data["layout"]
         _require(isinstance(layout, dict), "“layout” must be an object.")
-        for bar in ("top", "bottom"):
+        for bar in LAYOUT_LISTS:
             if bar not in layout:
                 continue
             _require(isinstance(layout[bar], list), f"“layout.{bar}” must be a list.")
@@ -136,6 +141,13 @@ def validate_override(data: Any) -> None:
                     isinstance(item, dict) and isinstance(item.get("id"), str)
                 )
                 _require(ok, f"“layout.{bar}” entries must be element names or objects with “id”.")
+        status = layout.get("status", {})
+        _require(isinstance(status, dict), "“layout.status” must be an object.")
+        if "show" in status:
+            _require(
+                status["show"] in STATUS_SHOW,
+                f"“layout.status.show” must be one of {', '.join(STATUS_SHOW)}.",
+            )
         for name, limits in LAYOUT_NUMBERS.items():
             section = layout.get(name, {})
             _require(isinstance(section, dict), f"“layout.{name}” must be an object.")

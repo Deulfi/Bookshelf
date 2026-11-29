@@ -1,13 +1,13 @@
-// Example bar element plugin for the Bookshelf web reader: a clock with the reading time left
-// in the current chapter.
+// Example bar element plugin for the Bookshelf web reader: the reading time left in the current
+// chapter ("12 min left"). The time of day is the built-in Clock element.
 //
 // Install: copy this file to <data dir>/reader/plugins/ (for Docker: /data/reader/plugins/).
 // It then shows up under "Available elements" in Settings → Web reader, where you can drag it
-// into the top or bottom bar. Every *.js file in that folder is loaded for all users.
+// into a bar or a status line. Every *.js file in that folder is loaded for all users.
 //
 // A plugin module exports one element definition (or an array of them) as its default export:
 //
-//   id          unique name, used in layout.top / layout.bottom
+//   id          unique name, used in layout.top / bottom / statusTop / statusBottom
 //   label       name shown in the bar editor
 //   description optional one-line explanation, the editor's tooltip for the element
 //   icon        optional icon name for the editor (see bookshelf/icons.py)
@@ -33,34 +33,24 @@
 //   timeInSection, timeInBook (estimated minutes left), atStart, atEnd, cfi
 
 export default {
-    id: 'clock',
-    label: 'Clock and time left in chapter',
-    description: 'The time of day and the minutes left in the chapter',
+    id: 'time-left',
+    label: 'Time left in chapter',
+    description: 'The estimated minutes of reading left in the current chapter',
     options: [
-        { key: 'showTimeLeft', type: 'toggle', label: 'Show minutes left in the chapter', default: true },
+        { key: 'format', type: 'text', label: 'Text', default: '{minutes} min left' },
     ],
-    css: '.rb-clock { font-variant-numeric: tabular-nums; white-space: nowrap; padding: 0 6px; }',
+    css: '.rb-time-left { font-variant-numeric: tabular-nums; white-space: nowrap; padding: 0 6px; }',
 
     create(ctx, options) {
-        const el = ctx.ui.text('rb-clock')
-        let minutesLeft = null
-        const render = () => {
-            const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-            el.textContent = options.showTimeLeft && minutesLeft !== null
-                ? `${time} · ${minutesLeft} min left`
-                : time
-        }
-        const timer = setInterval(render, 30 * 1000)
-        render()
+        const el = ctx.ui.text('rb-time-left')
         return {
             el,
             update(location) {
-                minutesLeft = location.timeInSection == null
-                    ? null : Math.max(1, Math.round(location.timeInSection))
-                render()
-            },
-            destroy() {
-                clearInterval(timer)
+                // timeInSection is foliate's estimate; it is missing until the chapter is measured
+                el.textContent = location.timeInSection == null ? ''
+                    : ctx.ui.fill(options.format, {
+                        minutes: Math.max(1, Math.round(location.timeInSection)),
+                    })
             },
         }
     },

@@ -38,23 +38,24 @@ def save_progress(
     return record
 
 
-def move_progress(db: Session, user_id: int, old: str, new: str) -> None:
+def move_progress(db: Session, user_id: int, old: str, new: str) -> ReadingProgress | None:
     """Carry a position over to another document ID (a book's file was replaced). If the new
     file already has a position (read on a device before it was replaced here), the newer one
-    wins. Does not commit."""
+    wins. Returns the record that was moved, if any. Does not commit."""
     if old == new:
-        return
+        return None
     record = get_progress(db, user_id, old)
     if record is None:
-        return
+        return None
     current = get_progress(db, user_id, new)
     if current is not None and current.timestamp >= record.timestamp:
         db.delete(record)
-        return
+        return None
     if current is not None:
         db.delete(current)
         db.flush()
     record.document = new
+    return record
 
 
 # --- Editing progress by hand (book page) ----------------------------------------------------

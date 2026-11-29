@@ -22,6 +22,7 @@ import {
 } from './basic.js'
 import { prevChapter, nextChapter, prevPage, nextPage } from './navigation.js'
 import { goBack, goForward } from './history.js'
+import { clock, battery } from './status.js'
 import {
     progressBar, progressPopover, progressText, chapterProgress, chapterCounter, pageCounter,
 } from './progress.js'
@@ -54,6 +55,7 @@ for (const element of [
     fullscreen, prevChapter, nextChapter, prevPage, nextPage,
     goBack, goForward,
     progressBar, progressPopover, progressText, chapterProgress, chapterCounter, pageCounter,
+    clock, battery,
 ]) register(element)
 
 /** Import drop-in plugins (module URLs); a broken plugin is logged and skipped. */
@@ -71,6 +73,9 @@ export async function loadPlugins(urls = []) {
         }
     }))
 }
+
+/** Whether an element may appear more than once (unknown ids count as single-use). */
+export const isRepeatable = id => Boolean(registry.get(id)?.repeatable)
 
 /** The element, null if it chose not to render, undefined if the id is unknown. */
 export function create(id, ctx, options) {

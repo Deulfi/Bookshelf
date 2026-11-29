@@ -61,7 +61,9 @@ def test_replace_keeps_the_book_and_moves_progress_and_time(admin_client: TestCl
 
     # KOReader opening the new file finds the old position under the new document ID.
     synced = admin_client.get(f"/syncs/progress/{new.partial_md5}", headers=SYNC).json()
-    assert synced["progress"] == POSITION and synced["percentage"] == 0.6
+    assert synced["progress"] == POSITION
+    # The percentage is measured again on the new file: chapter 3 of 5, not 60% of 3.
+    assert 0.4 < synced["percentage"] < 0.5
     assert admin_client.get(f"/syncs/progress/{old.partial_md5}", headers=SYNC).json() == {}
     with admin_client.app.state.sessionmaker() as db:
         assert {r.document for r in db.scalars(select(WebReadingTime))} == {new.partial_md5}
@@ -169,3 +171,21 @@ def test_book_page_has_the_replace_dialog(admin_client: TestClient) -> None:
     page = admin_client.get(f"/books/{book_id}").text
     assert 'data-dialog-open="replace-dialog"' in page
     assert f'action="/books/{book_id}/file"' in page
+
+
+def test_a_finished_web_novel_is_no_longer_finished_after_new_chapters(
+    admin_client: TestClient,
+) -> None:
+    book_id = upload(admin_client, "novel.epub", make_chapter_epub("Serial", 4)).json()["id"]
+    old = _book(admin_client, book_id)
+    body = {"document": old.partial_md5, "progress": "/body/DocFragment[4]", "percentage": 1.0}
+    assert admin_client.put("/syncs/progress", json=body, headers=SYNC).status_code == 200
+
+    assert _replace(admin_client, book_id, "novel.epub", make_chapter_epub("S", 8)).status_code
+    new = _book(admin_client, book_id)
+    synced = admin_client.get(f"/syncs/progress/{new.partial_md5}", headers=SYNC).json()
+    assert synced["progress"] == "/body/DocFragment[4]"
+    assert synced["percentage"] == 0.375  # the start of chapter 4 of 8 equal chapters
+    page = admin_client.get(f"/books/{book_id}").text
+    assert "Chapter 4 of 8" in page
+    assert "38%" in page

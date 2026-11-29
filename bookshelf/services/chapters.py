@@ -220,6 +220,22 @@ def position_at(outline: Outline, fraction: float) -> str:
     return xpointer(index, section.path_at(outline.share_in(index, fraction)))
 
 
+def fraction_of(outline: Outline, progress: str | None) -> float | None:
+    """Book fraction (0–1) at a KOReader XPointer, or None for other position formats and
+    positions past the end of the book. Used when a book's file is replaced: the position
+    still fits the new file, but the percentage saved with it was measured on the old one."""
+    if not progress or not _XPOINTER.match(progress):
+        return None
+    index = spine_index(progress)
+    if index is None or index < 0 or index >= outline.spine_length:
+        return None
+    path = progress.split("]/body", 1)[1] if "]/body" in progress else ""
+    section = outline.section(index) if path.strip("/") else None
+    order = section.order_of(path) if section else None
+    share = section.share(order) if section and order else 0.0
+    return min(1.0, max(0.0, outline.fraction_at(index, share)))
+
+
 def chapter_in(outline: Outline, index: int, progress: str | None = None) -> Chapter | None:
     if index >= outline.spine_length:
         return None

@@ -1,6 +1,9 @@
-// Top and bottom bars built from config.layout, with auto-hide and tap zones.
+// Top and bottom bars built from config.layout, with auto-hide and tap zones, and the two
+// status lines (layout.statusTop / statusBottom): thin, always-on text strips between the bars
+// and the book, for a clock or page numbers while the bars are hidden. The book is inset by
+// their height; when the bars show, the lines move along with them, so they stay in sight.
 import { layoutItems, warn } from './config.js'
-import { create } from './elements/index.js'
+import { create, isRepeatable } from './elements/index.js'
 import { TapMap, findPattern } from './tap-pattern.js'
 
 // What a letter in a tap pattern does in page mode. New letters (a settings corner, jumping a
@@ -18,6 +21,9 @@ const ACTIONS = {
 // back the browser's "exit full screen" toast — we skip it when already in fullscreen display
 // mode. On a desktop with a mouse it would flip on every click, so (pointer: coarse) keeps it off
 // there too (the Full screen bar button still works everywhere).
+const inFullScreen = () =>
+    Boolean(document.fullscreenElement) || matchMedia('(display-mode: fullscreen)').matches
+
 const immersiveContext = () =>
     document.fullscreenEnabled &&
     matchMedia('(pointer: coarse)').matches &&
@@ -25,6 +31,8 @@ const immersiveContext = () =>
 
 export class Bars {
     #bars
+    #lines
+    #showLines = 'always' // or 'fullscreen': only while the browser chrome is gone
     #items = []
     #options
     #timer = null
@@ -41,12 +49,30 @@ export class Bars {
             top: document.getElementById('reader-top'),
             bottom: document.getElementById('reader-bottom'),
         }
+        this.#lines = {
+            statusTop: document.getElementById('reader-status-top'),
+            statusBottom: document.getElementById('reader-status-bottom'),
+        }
+        // The lines sit just inside the bars while those are shown: follow the bars' height
+        // (it depends on the safe area and on what is in them).
+        // (it depends on the safe area and on what is in them). Measured on every show as well,
+        // since a resize observer only reports once the page is drawn.
+        const heights = new ResizeObserver(() => this.#measure())
+        for (const bar of Object.values(this.#bars)) heights.observe(bar)
+        for (const line of Object.values(this.#lines)) {
+            // a tap on a status line works like one at the screen edge: the bars come and go
+            line?.addEventListener('click', e => {
+                if (!e.target.closest('a[href], button, input, select')) this.toggle()
+            })
+        }
         // Once we have actually entered full screen, never auto-request again: the browser shows
         // its "exit full screen" toast on each successful entry, so one per reading session is the
         // most we allow. If the reader leaves full screen (the button, Esc, a swipe), it stays out.
         document.addEventListener('fullscreenchange', () => {
             if (document.fullscreenElement) this.#immersiveDone = true
+            this.#applyLines()
         })
+        matchMedia('(display-mode: fullscreen)').addEventListener?.('change', () => this.#applyLines())
         this.#build(layout)
         for (const bar of Object.values(this.#bars)) {
             // keep the bars up while the pointer or keyboard focus is on them
@@ -59,9 +85,17 @@ export class Bars {
     }
 
     #build(layout) {
-        for (const [name, bar] of Object.entries(this.#bars)) {
+        this.#showLines = layout.status?.show === 'fullscreen' ? 'fullscreen' : 'always'
+        // The bars first: a single-use element that a bar already shows is left out of the
+        // status lines (default lines merged with an older custom bar layout could repeat it).
+        const placed = new Set()
+        for (const [name, bar] of Object.entries({ ...this.#bars, ...this.#lines })) {
+            if (!bar) continue
+            const line = name in this.#lines
             const entries = layoutItems(layout[name])
+                .filter(({ id }) => !(line && placed.has(id) && !isRepeatable(id)))
             for (const { id, ...options } of entries) {
+                placed.add(id)
                 const item = create(id, this.#ctx, options)
                 if (item === undefined) warn(`unknown bar element “${id}”`)
                 if (!item) continue
@@ -71,13 +105,26 @@ export class Bars {
             }
             bar.hidden = entries.length === 0
         }
+        this.#applyLines()
+    }
+
+    /** Show the status lines that have elements (in full screen only, if so chosen) and inset
+     *  the book by their height (body classes, see reader.css). */
+    #applyLines() {
+        const allowed = this.#showLines === 'always' || inFullScreen()
+        for (const [name, line] of Object.entries(this.#lines)) {
+            if (!line) continue
+            const shown = allowed && line.childElementCount > 0
+            line.hidden = !shown
+            document.body.classList.toggle(name === 'statusTop' ? 'has-status-top' : 'has-status-bottom', shown)
+        }
     }
 
     /** Replace both bars with a new layout (saved in the bar editor), keeping the position. */
     rebuild(layout, location) {
         for (const item of this.#items) item.destroy?.()
         this.#items = []
-        for (const bar of Object.values(this.#bars)) bar.replaceChildren()
+        for (const bar of [...Object.values(this.#bars), ...Object.values(this.#lines)]) bar?.replaceChildren()
         this.#options = { enabled: true, delayMs: 3500, tapZone: 0.18, ...layout.autohide }
         this.#immersive = this.#options.immersive !== false && immersiveContext()
         this.#build(layout)
@@ -103,7 +150,13 @@ export class Bars {
         for (const item of this.#items) item.update?.(location)
     }
 
+    #measure() {
+        for (const [name, bar] of Object.entries(this.#bars))
+            document.body.style.setProperty(`--rb-${name}-h`, `${bar.hidden ? 0 : bar.offsetHeight}px`)
+    }
+
     show(autoHide = true) {
+        this.#measure()
         document.body.classList.add('bars-visible')
         // The bars overlay the reader; we stay in full screen (no exit) to avoid repeat toasts.
         clearTimeout(this.#timer)

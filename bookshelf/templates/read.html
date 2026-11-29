@@ -17,12 +17,14 @@
 </head>
 <body class="reader-page">
   <header class="reader-bar reader-bar-top" id="reader-top" aria-label="Reader toolbar"></header>
+  <div class="reader-status-line reader-status-top" id="reader-status-top" aria-label="Status line" hidden></div>
 
   <main id="reader">
     <foliate-view id="view"></foliate-view>
     <p class="reader-status" id="reader-status" role="status">Opening book…</p>
   </main>
 
+  <div class="reader-status-line reader-status-bottom" id="reader-status-bottom" aria-label="Status line" hidden></div>
   <footer class="reader-bar reader-bar-bottom" id="reader-bottom" aria-label="Reader navigation"></footer>
 
   <div class="chapter-hint" id="chapter-hint" aria-hidden="true">
@@ -67,7 +69,7 @@
       <h2>Arrange bars</h2>
       <span class="le-status small" role="status"></span>
       <button type="button" class="rb-btn" data-le-save disabled title="Save the bars" aria-label="Save the bars">{{ icon('save', 20) }}</button>
-      <button type="button" class="rb-btn" data-le-reset title="Reset both bars and their behaviour to the defaults" aria-label="Reset to the defaults">{{ icon('reset', 20) }}</button>
+      <button type="button" class="rb-btn" data-le-reset title="Reset the bars, the status lines and their behaviour to the defaults" aria-label="Reset to the defaults">{{ icon('reset', 20) }}</button>
       <button type="button" class="rb-btn" data-close title="Close (unsaved changes are dropped)" aria-label="Close">{{ icon('x', 20) }}</button>
     </div>
     <div class="panel-body layout-editor"></div>

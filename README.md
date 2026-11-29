@@ -41,7 +41,7 @@ Everything runs in one small Docker container with a single SQLite database.
 - **Automatic metadata.** Title, author, series, description and cover are read from EPUB, FB2, CBZ
   (ComicInfo) and PDF files. Other formats fall back to `Author - Title.ext` file names.
 - **Library folders.** Each book gets an Audiobookshelf-style folder
-  (`Author/Series/Vol 1 - Title/`); point Bookshelf at an existing library and a scan imports it.
+  (`Author/Series/Vol N - Title/`); point Bookshelf at an existing library and a scan imports it.
 - **Series.** A *Series* switch shows each series as one stack of covers.
 - **New versions.** *Replace file* swaps in a newer file (such as a web novel with more chapters)
   and keeps the book's details, reading position, time and sessions.
@@ -57,9 +57,8 @@ Everything runs in one small Docker container with a single SQLite database.
   chapters later.
 - **Multiple users.** Every user has a private library. Admins manage accounts.
 - **Your choice of sign-in.** A login page, no login at all for a single user at home, or sign-in
-  through your reverse proxy (so also OIDC and single sign-on). See [Signing in](#signing-in).
+  through your reverse proxy. See [Signing in](#signing-in).
 - **Clean, responsive UI.** Works on phones, tablets and desktops, in light and dark mode.
-  No build step and no JavaScript framework.
 
 Supported formats: EPUB, PDF, MOBI, AZW3, FB2, CBZ, CBR, DJVU, TXT, RTF, HTML, DOCX, CHM.
 
@@ -77,14 +76,13 @@ Open <http://localhost:8080> and create the administrator account. Adjust the po
 settings in `.env`; `docker-compose.yml` never needs local changes.
 
 To update, run `docker compose pull && docker compose up -d`. `:latest` is the newest release; pin
-a version with `image: ghcr.io/deulfi/bookshelf:0.4`. Before an update changes the database,
+a version with `image: ghcr.io/deulfi/bookshelf:latest`. Before an update changes the database,
 Bookshelf copies it to `/data/backups/`.
 
 Data (database, books, covers) lives in the `bookshelf-data` volume, mounted at `/data`. For a bind
 mount instead, make sure the directory is writable by UID 1000.
 
-See the [wiki](https://github.com/Deulfi/Bookshelf/wiki/Deployment-and-updates) for Proxmox LXC,
-pre-release builds and upgrading from 0.3.1 or older.
+See the [wiki](https://github.com/Deulfi/Bookshelf/wiki/Deployment-and-updates) for Proxmox LXC.
 
 ### Build from source
 
@@ -152,7 +150,7 @@ accounts are matched, and proxy pass-through details.
 
 ### Library folders
 
-Each book gets its own Audiobookshelf-style folder (`Author/Series/Vol 2 - Title/Title.epub`);
+Each book gets its own Audiobookshelf-style folder (`Author/Series/Vol N - Title/Title.epub`);
 editing a book's title, author or series moves its file to match. Without `BOOKSHELF_INGEST_DIR`
 every user has a folder under `<data dir>/books/<user id>/`; set it to share one folder (such as a
 NAS share). Copy files in yourself and a **Scan** picks them up — on startup, with the button next
@@ -216,11 +214,11 @@ between KOReader versions.
 *Read in Browser* on a book page (or the cover in *Continue reading*) opens the built-in reader.
 Tap near the top or bottom edge to show the bars; in scroll mode, keep scrolling past the end of a
 chapter to load the next one. Settings are saved to your account, and the reading position is
-shared with KOReader and Readest (EPUB positions are stored as KOReader XPointers), so each app
-opens where another left off.
+shared with KOReader and Readest, so each app opens where another left off.
 
-*Settings → Web reader* has a bar editor (drag elements into the top or bottom bar) and tap-area
-patterns for page mode. Everything around the book — bars, themes, fonts and controls — is JSON in
+*Settings → Web reader* has a bar editor (drag elements into the top or bottom bar, or into the
+two status lines: small always-on text such as the clock and page numbers, which stays in sight
+in full screen) and tap-area patterns for page mode. Everything around the book — bars, themes, fonts and controls — is JSON in
 three layers (built-in defaults, server-wide files and a per-user file), and bar elements can be
 added as plugins. The full guide is in the
 [wiki](https://github.com/Deulfi/Bookshelf/wiki/Web-reader); finer knobs are in

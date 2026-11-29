@@ -10,6 +10,7 @@
   --rb-muted: color-mix(in srgb, var(--reader-fg) 62%, var(--reader-bg));
   --rb-hover: color-mix(in srgb, var(--reader-bg) 84%, var(--reader-fg));
   --rb-height: 52px;
+  --rs-height: 24px; /* status lines */
   margin: 0;
   height: 100vh;
   height: 100dvh;
@@ -19,6 +20,11 @@
 }
 
 #reader { position: fixed; inset: 0; }
+/* The status lines take their room from the book, so they never cover text while reading. */
+.has-status-top { --rs-top: var(--rs-height); }
+.has-status-bottom { --rs-bottom: var(--rs-height); }
+.has-status-top #reader { top: calc(var(--rs-top) + env(safe-area-inset-top)); }
+.has-status-bottom #reader { bottom: calc(var(--rs-bottom) + env(safe-area-inset-bottom)); }
 foliate-view { display: block; width: 100%; height: 100%; }
 
 .reader-status {
@@ -49,7 +55,36 @@ foliate-view { display: block; width: 100%; height: 100%; }
   transform: translateY(100%); opacity: 0;
 }
 .bars-visible .reader-bar { transform: none; opacity: 1; }
-@media (prefers-reduced-motion: reduce) { .reader-bar { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .reader-bar, .reader-status-line { transition: none; } }
+
+/* ---------- Status lines ---------- */
+/* Thin always-on strips in the reading background with small muted text (clock, pages). They
+   sit at the screen edges while reading and move just inside the bars when those show. */
+.reader-status-line {
+  position: fixed; left: 0; right: 0; z-index: 29;
+  display: flex; align-items: center; gap: 2px;
+  height: var(--rs-height); box-sizing: content-box;
+  padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+  background: var(--reader-bg); color: var(--rb-muted);
+  font-size: 12px; line-height: 1; user-select: none;
+  transition: transform 0.22s ease;
+}
+.reader-status-line[hidden] { display: none; }
+.reader-status-top { top: 0; padding-top: env(safe-area-inset-top); }
+.reader-status-bottom { bottom: 0; padding-bottom: env(safe-area-inset-bottom); }
+/* the bars already cover the safe area, so the line only moves by the rest of their height */
+.bars-visible .reader-status-top {
+  transform: translateY(calc(var(--rb-top-h, 0px) - env(safe-area-inset-top)));
+}
+.bars-visible .reader-status-bottom {
+  transform: translateY(calc(env(safe-area-inset-bottom) - var(--rb-bottom-h, 0px)));
+}
+.reader-status-line .rb-text { font-size: inherit; color: inherit; }
+.reader-status-line .rb-title, .reader-status-line .rb-counter { padding: 0 4px; }
+.reader-status-line .rb-btn { min-width: 22px; height: 22px; padding: 0 4px; font-size: 12px; color: inherit; }
+.reader-status-line .rb-btn svg { width: 14px; height: 14px; }
+.reader-status-line .rb-progress { flex-basis: 80px; gap: 6px; }
+.reader-status-line:has(> .rb-progress) > .rb-spacer { flex-grow: 0; }
 
 .rb-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -146,7 +181,7 @@ button.rb-tick { cursor: pointer; }
 /* ---------- Chapter auto-advance hint ---------- */
 
 .chapter-hint {
-  position: fixed; left: 50%; z-index: 35; bottom: 14px;
+  position: fixed; left: 50%; z-index: 35; bottom: calc(var(--rs-bottom, 0px) + 14px);
   transform: translate(-50%, 8px); opacity: 0; pointer-events: none;
   display: grid; gap: 6px; justify-items: center;
   padding: 7px 14px; border-radius: 999px;
@@ -155,15 +190,15 @@ button.rb-tick { cursor: pointer; }
   font-size: 13px; color: var(--rb-muted);
   transition: opacity 0.12s ease, transform 0.12s ease, bottom 0.22s ease, top 0.22s ease;
 }
-.chapter-hint[data-dir="prev"] { bottom: auto; top: 14px; transform: translate(-50%, -8px); }
+.chapter-hint[data-dir="prev"] { bottom: auto; top: calc(var(--rs-top, 0px) + 14px); transform: translate(-50%, -8px); }
 .chapter-hint.is-active { opacity: 0.92; transform: translate(-50%, 0); }
 .chapter-hint.is-active { pointer-events: auto; cursor: pointer; }
 .chapter-hint.is-active:hover { opacity: 1; color: var(--reader-fg); border-color: var(--reader-accent); }
 .chapter-hint.is-demo { pointer-events: none; z-index: 70; bottom: 14px; top: auto; }
 .chapter-hint.is-active.is-filling { opacity: 1; color: var(--reader-fg); }
 /* stay clear of the bars while they are shown */
-.bars-visible .chapter-hint { bottom: calc(var(--rb-height) + 14px + env(safe-area-inset-bottom)); }
-.bars-visible .chapter-hint[data-dir="prev"] { bottom: auto; top: calc(var(--rb-height) + 14px + env(safe-area-inset-top)); }
+.bars-visible .chapter-hint { bottom: calc(var(--rb-height) + var(--rs-bottom, 0px) + 14px + env(safe-area-inset-bottom)); }
+.bars-visible .chapter-hint[data-dir="prev"] { bottom: auto; top: calc(var(--rb-height) + var(--rs-top, 0px) + 14px + env(safe-area-inset-top)); }
 .ch-meter { width: 120px; height: 3px; border-radius: 2px; background: var(--rb-border); overflow: hidden; }
 .ch-meter > span {
   display: block; height: 100%; background: var(--reader-accent);
@@ -217,14 +252,15 @@ button.rb-tick { cursor: pointer; }
 /* The bar editor is a window between the two bars, so both stay in sight while you edit them;
    they sit above the scrim then. It is as tall as its content and centred on the screen. */
 .reader-panel-center {
-  --le-room: calc(var(--rb-height) + 12px);
+  --le-room: calc(var(--rb-height) + max(var(--rs-top, 0px), var(--rs-bottom, 0px)) + 12px);
   top: 50%; bottom: auto; left: 50%; transform: translate(-50%, -50%);
   width: min(620px, calc(100vw - 24px));
   max-height: calc(100dvh - 2 * var(--le-room) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   border: 1px solid var(--rb-border); border-radius: var(--radius);
 }
 .reader-panel-center .panel-body { flex: 0 1 auto; min-height: 0; padding-bottom: 18px; }
-body[data-panel="bars"] .reader-bar { z-index: 45; }
+body[data-panel="bars"] .reader-bar,
+body[data-panel="bars"] .reader-status-line { z-index: 45; }
 body[data-panel="bars"] .reader-scrim { background: rgb(0 0 0 / 0.18); }
 
 /* One visual language: every section has the same small heading; the two bar strips look like
@@ -272,13 +308,16 @@ body[data-panel="bars"] .reader-scrim { background: rgb(0 0 0 / 0.18); }
 .reader-panel-center .layout-editor .le-behaviour .input { height: 32px; padding: 0 8px; font-size: 13px; }
 .reader-panel-center .layout-editor .le-options { border-radius: 12px; font-size: 13px; }
 
-/* Inside the reader the editor follows the screen: the top bar's strip on top, the bottom
-   bar's at the bottom, the elements to add between them. Children: preview (hidden), top bar,
-   bottom bar, palette, behaviour. */
-.reader-panel-center .layout-editor > :nth-child(2) { order: 1; }
-.reader-panel-center .layout-editor > .le-palette-wrap { order: 2; }
-.reader-panel-center .layout-editor > :nth-child(3) { order: 3; }
-.reader-panel-center .layout-editor > .le-behaviour { order: 4; }
+/* Inside the reader the editor follows the screen: the top bar's strip on top, then the top
+   status line, the elements to add in the middle, then the bottom status line and the bottom
+   bar's strip. Status line strips have the reading background, like the lines themselves. */
+.reader-panel-center .layout-editor > .le-bar-top { order: 1; }
+.reader-panel-center .layout-editor > .le-bar-statusTop { order: 2; }
+.reader-panel-center .layout-editor > .le-palette-wrap { order: 3; }
+.reader-panel-center .layout-editor > .le-bar-statusBottom { order: 4; }
+.reader-panel-center .layout-editor > .le-bar-bottom { order: 5; }
+.reader-panel-center .layout-editor > .le-behaviour { order: 6; }
+.reader-panel-center .layout-editor .le-bar-line .le-strip { min-height: 40px; background: var(--reader-bg); }
 /* Save and reset are icons in the window head, next to close */
 .reader-panel-center .panel-head h2 { margin-right: auto; }
 .reader-panel-center .panel-head .le-status { color: var(--rb-muted); font-size: 13px; }
@@ -291,10 +330,12 @@ body[data-panel="bars"] .reader-scrim { background: rgb(0 0 0 / 0.18); }
   .reader-panel-center { width: min(1240px, calc(100vw - 64px)); }
   .reader-panel-center .layout-editor {
     grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); column-gap: 20px;
-    grid-template-areas: "top top" "palette behaviour" "bottom bottom";
+    grid-template-areas: "top top" "stop stop" "palette behaviour" "sbottom sbottom" "bottom bottom";
   }
-  .reader-panel-center .layout-editor > :nth-child(2) { grid-area: top; }
-  .reader-panel-center .layout-editor > :nth-child(3) { grid-area: bottom; }
+  .reader-panel-center .layout-editor > .le-bar-top { grid-area: top; }
+  .reader-panel-center .layout-editor > .le-bar-statusTop { grid-area: stop; }
+  .reader-panel-center .layout-editor > .le-bar-statusBottom { grid-area: sbottom; }
+  .reader-panel-center .layout-editor > .le-bar-bottom { grid-area: bottom; }
   .reader-panel-center .layout-editor > .le-palette-wrap { grid-area: palette; }
   .reader-panel-center .layout-editor > .le-behaviour { grid-area: behaviour; align-self: start; margin-top: 22px; }
 }
@@ -341,9 +382,11 @@ body.tap-peek .reader-panel, body.tap-peek .reader-scrim { opacity: 0; transitio
 .reader-panel[data-docked] { box-shadow: none; }
 @media (min-width: 641px) {
   body[data-docked="start"] #reader,
-  body[data-docked="start"] .reader-bar { left: var(--panel-width); }
+  body[data-docked="start"] .reader-bar,
+  body[data-docked="start"] .reader-status-line { left: var(--panel-width); }
   body[data-docked="end"] #reader,
-  body[data-docked="end"] .reader-bar { right: var(--panel-width); }
+  body[data-docked="end"] .reader-bar,
+  body[data-docked="end"] .reader-status-line { right: var(--panel-width); }
 }
 @media (max-width: 640px) {
   .reader-panel[data-docked] {

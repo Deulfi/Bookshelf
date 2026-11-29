@@ -253,6 +253,10 @@ def test_layout_editor_keeps_the_rest_of_the_file(admin_client: TestClient) -> N
         {"layout": {"autohide": {"delayMs": 5}}},
         {"layout": {"autohide": {"immersive": "yes"}}},
         {"layout": {"chapterFlow": {"overscrollPx": "far"}}},
+        {"layout": {"statusTop": "clock"}},
+        {"layout": {"statusBottom": [{"options": 1}]}},
+        {"layout": {"status": {"show": "sometimes"}}},
+        {"layout": {"status": []}},
         {"nothing": 1},
         [1],
     ],
@@ -275,6 +279,27 @@ def test_tap_zone_may_cover_the_whole_screen(admin_client: TestClient) -> None:
         ).status_code
         == 422
     )
+
+
+def test_status_lines_are_saved_and_default_to_clock_and_pages(admin_client: TestClient) -> None:
+    layout = admin_client.get("/api/reader/layout").json()["layout"]
+    assert "time" in layout["statusTop"] and "page-counter" in layout["statusBottom"]
+    assert layout["status"] == {"show": "always"}
+
+    body = {
+        "layout": {
+            "statusTop": [],
+            "statusBottom": [{"id": "time", "hours": "24"}, "spacer", "battery"],
+            "status": {"show": "fullscreen"},
+        }
+    }
+    saved = admin_client.post("/settings/reader/layout", json=body)
+    assert saved.status_code == 200
+    layout = saved.json()["layout"]
+    assert layout["statusTop"] == []
+    assert layout["statusBottom"][0] == {"id": "time", "hours": "24"}
+    assert layout["status"]["show"] == "fullscreen"
+    assert layout["top"]  # the bars keep their defaults
 
 
 def test_immersive_fullscreen_toggle_is_accepted(admin_client: TestClient) -> None:
