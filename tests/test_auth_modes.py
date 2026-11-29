@@ -109,6 +109,7 @@ def test_header_mode_ignores_unlisted_addresses(settings: Settings) -> None:
         response = client.get("/", headers={"Remote-User": "alice"})
         assert response.status_code == 403
         assert "BOOKSHELF_AUTH_PROXIES" in response.text
+        assert f"came from {PROXY}," in response.text  # the address to add to the list
 
 
 def test_header_mode_custom_header(settings: Settings) -> None:

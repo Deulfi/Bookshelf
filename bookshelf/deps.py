@@ -66,11 +66,14 @@ def _proxy_user(request: Request, db: Session, settings: Settings) -> User | Non
     username = request.headers.get(settings.auth_header, "").strip()
     if not username:
         return None
-    if not security.address_allowed(peer_address(request), settings.auth_proxies):
+    peer = peer_address(request)
+    if not security.address_allowed(peer, settings.auth_proxies):
+        # The peer is the connecting machine's own address, so naming it reveals nothing to
+        # the requester; it is the value to add when a real proxy is turned away.
         raise HTTPException(
             status_code=403,
-            detail=f"The {settings.auth_header} header came from an address that "
-            "BOOKSHELF_AUTH_PROXIES does not list.",
+            detail=f"The {settings.auth_header} header came from {peer or 'an unknown address'}, "
+            "which BOOKSHELF_AUTH_PROXIES does not list.",
         )
     try:
         return users.proxy_user(db, username)
