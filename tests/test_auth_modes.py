@@ -104,6 +104,38 @@ def test_header_mode_signs_in_from_the_proxy(settings: Settings) -> None:
         assert bad.status_code == 403
 
 
+def test_apps_with_their_own_origin_can_push_progress(settings: Settings) -> None:
+    """Readest runs in a webview with its own origin, so its progress push looks cross-site.
+    It signs in with KOSync headers, which a web page can't forge, so it is let through (in
+    password mode there is no cross-site check at all, which is why only header and none mode
+    broke it)."""
+    with make_client(settings, auth="header", auth_proxies=(PROXY,)) as client:
+        client.get("/", headers={"Remote-User": "alice"})  # creates the account
+        client.post(
+            "/settings/password",
+            data={"new_password": "devicepw1", "new_password_confirm": "devicepw1"},
+            headers={"Remote-User": "alice"},
+        )
+        app_headers = {
+            "Origin": "tauri://localhost",
+            "Sec-Fetch-Site": "cross-site",
+            "x-auth-user": "alice",
+            "x-auth-key": security.md5_hex("devicepw1"),
+        }
+        body = {"document": "a" * 32, "progress": "x", "percentage": 0.5, "device": "Readest"}
+        assert client.put("/syncs/progress", json=body, headers=app_headers).status_code == 200
+        # A wrong key is still refused by the sign-in itself.
+        app_headers["x-auth-key"] = security.md5_hex("wrong")
+        assert client.put("/syncs/progress", json=body, headers=app_headers).status_code == 401
+        # A cross-site form post without those headers is still refused.
+        forged = client.post(
+            "/settings/password",
+            data={"new_password": "evilpass1", "new_password_confirm": "evilpass1"},
+            headers={"Remote-User": "alice", "Sec-Fetch-Site": "cross-site"},
+        )
+        assert forged.status_code == 403
+
+
 def test_header_mode_ignores_unlisted_addresses(settings: Settings) -> None:
     with make_client(settings, auth="header", auth_proxies=("10.0.0.0/8",)) as client:
         response = client.get("/", headers={"Remote-User": "alice"})

@@ -140,10 +140,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     if settings.auth != "password":
         # Without a login cookie (SameSite=Lax), nothing else stops another website from
-        # posting forms to Bookshelf in the user's browser.
+        # posting forms to Bookshelf in the user's browser. Requests that sign in with KOSync
+        # headers are exempt: apps such as Readest send them from their own origin, and a web
+        # page can't add a custom header to a cross-site request (that needs a CORS preflight,
+        # which Bookshelf doesn't answer), so they can't be forged.
         @app.middleware("http")
         async def reject_cross_site(request: Request, call_next):
-            if request.method not in SAFE_METHODS and _cross_site(request):
+            if (
+                request.method not in SAFE_METHODS
+                and "x-auth-user" not in request.headers
+                and _cross_site(request)
+            ):
                 return JSONResponse({"error": "Cross-site request refused."}, status_code=403)
             return await call_next(request)
 

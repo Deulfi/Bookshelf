@@ -110,7 +110,11 @@ strong { font-weight: 650; }
   letter-spacing: -0.01em;
 }
 .brand .icon { color: var(--accent); }
-.nav { display: flex; align-items: center; gap: 2px; }
+/* The nav may shrink and scroll sideways rather than push the page wider than the screen
+   (a wider page scrolls sideways and leaves the sticky bar's background behind). */
+.nav { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.nav::-webkit-scrollbar { display: none; }
+.nav a, .topbar-inner > .btn, .brand { flex-shrink: 0; }
 .nav a {
   display: flex;
   align-items: center;
@@ -815,7 +819,8 @@ code:not(.copy-value) { padding: 1px 6px; border-radius: 6px; background: var(--
   .upload-panel { right: 16px; bottom: 16px; }
 }
 
-@media (max-width: 374px) {
+/* Phones: the word "Bookshelf" goes first, so up to five nav links, Scan and Upload fit. */
+@media (max-width: 520px) {
   .brand span { display: none; }
   .nav a { padding: 8px; }
 }
