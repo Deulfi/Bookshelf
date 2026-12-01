@@ -203,3 +203,71 @@ def test_download_stops_at_the_size_cap(tmp_path: Path) -> None:
 
     _client(handler, max_download_bytes=20_000).download_epub(artifact, dest)
     assert dest.stat().st_size == 10_000
+
+
+# --- large libraries (2026-11-26 review, round 12) ------------------------------------------
+
+
+def test_books_by_document_handles_more_ids_than_one_statement_takes(
+    admin_client: TestClient,
+) -> None:
+    """A KOReader statistics database can list thousands of books; the lookup is chunked."""
+    from sqlalchemy import select
+
+    from bookshelf.db import IN_CHUNK
+    from bookshelf.models import User
+    from bookshelf.services import library
+
+    book_id = upload(admin_client, "a.epub", make_epub(title="Known", series=None)).json()["id"]
+    with admin_client.app.state.sessionmaker() as db:
+        user = db.scalar(select(User))
+        known = db.get(Book, book_id).partial_md5
+        ids = [f"{n:032x}" for n in range(IN_CHUNK * 3)] + [known]
+        found = library.books_by_document(db, user, ids)
+    assert list(found) == [known]
+
+
+def test_deleting_a_user_removes_their_book_files(admin_client: TestClient) -> None:
+    from sqlalchemy import func, select
+
+    from bookshelf.services import users
+
+    admin_client.post("/admin/users", data={"username": "bob", "password": "bobpass1"})
+    app = admin_client.app
+    storage = app.state.storage
+    files = []
+    with app.state.sessionmaker() as db:
+        bob = users.get_by_username(db, "bob")
+        for n in range(3):
+            path = storage.library_root(bob.id) / f"b{n}.epub"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x")
+            files.append(path)
+            db.add(
+                Book(
+                    user_id=bob.id,
+                    title=f"B{n}",
+                    original_filename=path.name,
+                    file_path=path.name,
+                    format="epub",
+                    file_size=1,
+                    partial_md5=f"{n:032x}",
+                    filename_md5=f"{n:032x}",
+                )
+            )
+        db.commit()
+        users.delete_user(db, storage, bob)
+        assert db.scalar(select(func.count(Book.id))) == 0
+    assert not any(path.exists() for path in files)
+
+
+def test_forwarded_allow_ips_is_a_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    from bookshelf.config import Settings
+
+    monkeypatch.delenv("BOOKSHELF_FORWARDED_ALLOW_IPS", raising=False)
+    monkeypatch.delenv("FORWARDED_ALLOW_IPS", raising=False)
+    assert Settings.from_env().forwarded_allow_ips == "127.0.0.1"
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "10.0.0.1")  # uvicorn's name, still honoured
+    assert Settings.from_env().forwarded_allow_ips == "10.0.0.1"
+    monkeypatch.setenv("BOOKSHELF_FORWARDED_ALLOW_IPS", "*")
+    assert Settings.from_env().forwarded_allow_ips == "*"

@@ -13,7 +13,7 @@ from typing import BinaryIO
 from sqlalchemy import Select, String, and_, case, cast, func, literal, select
 from sqlalchemy.orm import Session, aliased
 
-from ..db import utcnow
+from ..db import IN_CHUNK, utcnow
 from ..formats import detect_format
 from ..models import Book, ReadingProgress, User
 from ..storage import Storage
@@ -715,12 +715,15 @@ def continue_reading(db: Session, user: User) -> list[BookEntry]:
 
 def books_by_document(db: Session, user: User, documents: list[str]) -> dict[str, Book]:
     """``user``'s books keyed by partial MD5 (KOReader's document id), for the given ids."""
-    if not documents:
-        return {}
-    books = db.scalars(
-        select(Book).where(Book.user_id == user.id, Book.partial_md5.in_(set(documents)))
-    )
-    return {book.partial_md5: book for book in books}
+    wanted = sorted(set(documents))
+    found: dict[str, Book] = {}
+    # In chunks: a KOReader statistics database can list more books than SQLite takes as
+    # parameters in one statement.
+    for start in range(0, len(wanted), IN_CHUNK):
+        chunk = wanted[start : start + IN_CHUNK]
+        books = db.scalars(select(Book).where(Book.user_id == user.id, Book.partial_md5.in_(chunk)))
+        found.update((book.partial_md5, book) for book in books)
+    return found
 
 
 def get_entry(db: Session, user: User, book_id: int) -> BookEntry | None:

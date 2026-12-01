@@ -112,6 +112,7 @@ Set these in `.env` (see [.env.example](.env.example)). All of them are optional
 | `BOOKSHELF_AUTH` | `password` | Web sign-in: `password`, `none` or `header`, see [Signing in](#signing-in) |
 | `BOOKSHELF_AUTH_HEADER` | `Remote-User` | Header with the username, for `BOOKSHELF_AUTH=header` |
 | `BOOKSHELF_AUTH_PROXIES` | *(empty)* | Proxy IPs or networks allowed to send that header, e.g. `172.16.0.0/12` |
+| `BOOKSHELF_FORWARDED_ALLOW_IPS` | `*` | Addresses whose `X-Forwarded-For` / `-Proto` headers are trusted (`*` = any; `127.0.0.1` outside the image) |
 | `BOOKSHELF_LNCRAWL_URL` | *(empty)* | A remote [lncrawl](#web-novels) server to fetch web novels from (empty = hide the Web novels tab) |
 | `BOOKSHELF_LNCRAWL_USERNAME` | *(empty)* | lncrawl account to sign in as (its admin account works) |
 | `BOOKSHELF_LNCRAWL_PASSWORD` | *(empty)* | Password for that lncrawl account |
@@ -141,7 +142,10 @@ it later. See the [wiki](https://github.com/Deulfi/Bookshelf/wiki/Web-novels) fo
   sign-on) signs people in and sends the signed-in user's name in `BOOKSHELF_AUTH_HEADER`
   (default `Remote-User`) on each request. Accounts are created on first visit and matched to that
   name afterwards. Set `BOOKSHELF_AUTH_PROXIES` to the proxy's address so nobody else can send the
-  header.
+  header. To install Bookshelf as an app (PWA), the browser fetches `/manifest.webmanifest`,
+  `/sw.js` and the icons under `/static/icons/` on its own. Bookshelf asks for the manifest with
+  your cookies, but if the app still won't install, let these paths past the proxy's login
+  (Bookshelf serves them without one anyway).
 
 KOReader sync, OPDS and WebDAV always sign in with a username and password; in `none` and `header`
 mode set it under *Settings → Device password*. See the

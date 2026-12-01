@@ -19,6 +19,9 @@ MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 _REVISION = re.compile(r"^revision\b[^=\n]*=\s*['\"]([^'\"]+)['\"]", re.M)
 _DOWN_REVISION = re.compile(r"^down_revision\b[^=\n]*=(.*)$", re.M)
 
+# Values per SQL IN list: SQLite limits the parameters of one statement (999 before 3.32).
+IN_CHUNK = 500
+
 
 class Base(DeclarativeBase):
     pass

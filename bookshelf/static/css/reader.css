@@ -20,11 +20,11 @@
 }
 
 #reader { position: fixed; inset: 0; }
-/* The status lines take their room from the book, so they never cover text while reading. */
+/* The status lines lie over the book without taking room from it: in page mode they sit in the
+   page's top and bottom margin, in scroll mode only their elements cover the text beneath. These
+   only keep the chapter hint and the bar editor clear of them. */
 .has-status-top { --rs-top: var(--rs-height); }
 .has-status-bottom { --rs-bottom: var(--rs-height); }
-.has-status-top #reader { top: calc(var(--rs-top) + env(safe-area-inset-top)); }
-.has-status-bottom #reader { bottom: calc(var(--rs-bottom) + env(safe-area-inset-bottom)); }
 foliate-view { display: block; width: 100%; height: 100%; }
 
 .reader-status {
@@ -58,17 +58,23 @@ foliate-view { display: block; width: 100%; height: 100%; }
 @media (prefers-reduced-motion: reduce) { .reader-bar, .reader-status-line { transition: none; } }
 
 /* ---------- Status lines ---------- */
-/* Thin always-on strips in the reading background with small muted text (clock, pages). They
-   sit at the screen edges while reading and move just inside the bars when those show. */
+/* Thin always-on strips with small muted text (clock, pages). They sit at the screen edges while
+   reading and move just inside the bars when those show. The strip itself is see-through and lets
+   taps through to the book; only each element gets the reading background behind it. */
 .reader-status-line {
   position: fixed; left: 0; right: 0; z-index: 29;
   display: flex; align-items: center; gap: 2px;
   height: var(--rs-height); box-sizing: content-box;
   padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
-  background: var(--reader-bg); color: var(--rb-muted);
+  color: var(--rb-muted); pointer-events: none;
   font-size: 12px; line-height: 1; user-select: none;
   transition: transform 0.22s ease;
 }
+.reader-status-line > * {
+  pointer-events: auto; background: var(--reader-bg); border-radius: 6px;
+  padding-block: 3px;
+}
+.reader-status-line > .rb-spacer { pointer-events: none; background: none; }
 .reader-status-line[hidden] { display: none; }
 .reader-status-top { top: 0; padding-top: env(safe-area-inset-top); }
 .reader-status-bottom { bottom: 0; padding-bottom: env(safe-area-inset-bottom); }

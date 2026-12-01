@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
+from ..db import IN_CHUNK
 from ..models import Book, PageStatEvent, ReadingSession, WebReadingTime
 from ..storage import Storage
 
@@ -510,6 +511,12 @@ def _web_books(
     db: Session, user_id: int, *, documents: list[str] | None = None, limit: int | None = None
 ) -> dict[str, StatsBook]:
     """Web reading time per book: for the given documents, or the most recently read ones."""
+    if documents is not None and len(documents) > IN_CHUNK:
+        # SQLite caps the parameters of one statement; ask in chunks.
+        merged: dict[str, StatsBook] = {}
+        for start in range(0, len(documents), IN_CHUNK):
+            merged |= _web_books(db, user_id, documents=documents[start : start + IN_CHUNK])
+        return merged
     if documents is not None and not documents:
         return {}
     last = func.max(WebReadingTime.last_read)

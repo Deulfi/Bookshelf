@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     BOOKSHELF_DATA_DIR=/data \
     BOOKSHELF_PORT=8080 \
     # Trust X-Forwarded-* headers so URLs are correct behind a reverse proxy.
-    FORWARDED_ALLOW_IPS=*
+    BOOKSHELF_FORWARDED_ALLOW_IPS=*
 
 WORKDIR /app
 

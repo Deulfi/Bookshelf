@@ -32,11 +32,24 @@ import uuid
 from collections.abc import Iterator
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
+from typing import Protocol
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .models import Book
+
+
+class BookFile(Protocol):
+    """What locating a book's file needs: a ``Book``, or a row of just these columns."""
+
+    @property
+    def id(self) -> int: ...
+    @property
+    def user_id(self) -> int: ...
+    @property
+    def file_path(self) -> str: ...
+
 
 # Characters that cannot appear in a Windows file or directory name.
 _INVALID_SEGMENT_CHARS = re.compile(r"[\\/:*?\"<>|\x00-\x1f]")
@@ -83,7 +96,7 @@ class Storage:
         for directory in (self.books_dir, self.covers_dir, self.tmp_dir, self.files_dir):
             directory.mkdir(parents=True, exist_ok=True)
 
-    def _locate(self, book: Book) -> tuple[Path, Path] | None:
+    def _locate(self, book: BookFile) -> tuple[Path, Path] | None:
         if self.ingest_dir is not None:
             path = self.ingest_dir / book.file_path
             if path.is_file():
@@ -226,7 +239,7 @@ class Storage:
     def cover_path(self, book_id: int) -> Path:
         return self.covers_dir / f"{book_id}.jpg"
 
-    def delete_book_files(self, book: Book) -> None:
+    def delete_book_files(self, book: BookFile) -> None:
         located = self._locate(book)
         if located is not None:
             root, path = located

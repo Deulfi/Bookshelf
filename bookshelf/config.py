@@ -59,6 +59,9 @@ class Settings:
     lncrawl_verify_tls: bool = True
     # Seconds to wait for the lncrawl server; a busy lncrawl (mid-crawl) can be slow to answer.
     lncrawl_timeout: int = 60
+    # Addresses whose X-Forwarded-For / -Proto headers are trusted (uvicorn's proxy handling):
+    # comma-separated IPs or networks, or "*". The image sets "*".
+    forwarded_allow_ips: str = "127.0.0.1"
 
     def __post_init__(self) -> None:
         if self.auth not in AUTH_MODES:
@@ -88,6 +91,12 @@ class Settings:
             lncrawl_password=os.environ.get("BOOKSHELF_LNCRAWL_PASSWORD", ""),
             lncrawl_verify_tls=_env_bool("BOOKSHELF_LNCRAWL_VERIFY_TLS", True),
             lncrawl_timeout=int(os.environ.get("BOOKSHELF_LNCRAWL_TIMEOUT", "60")),
+            # FORWARDED_ALLOW_IPS is uvicorn's own name for it, still read for older setups.
+            forwarded_allow_ips=(
+                os.environ.get("BOOKSHELF_FORWARDED_ALLOW_IPS")
+                or os.environ.get("FORWARDED_ALLOW_IPS")
+                or "127.0.0.1"
+            ).strip(),
         )
 
     @property

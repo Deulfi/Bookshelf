@@ -128,8 +128,15 @@ def authenticate_sync_key(db: Session, username: str, key: str) -> User | None:
 
 
 def delete_user(db: Session, storage: Storage, user: User) -> None:
-    for book in user.books:
-        storage.delete_book_files(book)
+    # Stream just the columns that locate each file: a library can hold tens of thousands of
+    # books, and the rows themselves go with the user through ON DELETE CASCADE.
+    rows = db.execute(
+        select(Book.id, Book.user_id, Book.file_path)
+        .where(Book.user_id == user.id)
+        .execution_options(yield_per=500)
+    )
+    for row in rows:
+        storage.delete_book_files(row)
     storage.delete_user_dir(user.id)
     storage.user_reader_config(user.id, user.username).unlink(missing_ok=True)
     db.delete(user)

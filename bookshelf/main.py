@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -65,11 +64,13 @@ class KeepPeer:
 
 def create_server() -> ASGIApp:
     """The app as ``python -m bookshelf serve`` runs it: proxy headers are handled here (as
-    uvicorn would, trusting ``FORWARDED_ALLOW_IPS``), after keeping the connection address."""
+    uvicorn would, trusting ``BOOKSHELF_FORWARDED_ALLOW_IPS``), after keeping the connection
+    address."""
     from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-    trusted = os.environ.get("FORWARDED_ALLOW_IPS", "127.0.0.1")
-    return KeepPeer(ProxyHeadersMiddleware(create_app(), trusted_hosts=trusted))
+    settings = Settings.from_env()
+    app = create_app(settings)
+    return KeepPeer(ProxyHeadersMiddleware(app, trusted_hosts=settings.forwarded_allow_ips))
 
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
