@@ -140,3 +140,10 @@ scripts/dev_seed.py  demo data for local development
 - **New setting.** Add a field to `Settings` (with a `BOOKSHELF_` variable in `from_env`), then
   pass it through in `docker-compose.yml` as `${VAR:-default}`, and document it in
   `.env.example` and the README table. Users configure Compose only via `.env`.
+
+## Working with git
+
+- **Untracked files are the owner's.** Never mention, ask about, add, delete or ignore untracked
+  files such as `data-uicheck-server.log` and `scripts/lncrawl_client.py`, and never offer to
+  commit them. Stage tracked changes with `git add -u` plus the new files you created yourself.
+  Don't run ruff on `scripts/` either: its findings there are not part of the task.
