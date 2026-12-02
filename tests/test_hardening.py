@@ -271,3 +271,127 @@ def test_forwarded_allow_ips_is_a_setting(monkeypatch: pytest.MonkeyPatch) -> No
     assert Settings.from_env().forwarded_allow_ips == "10.0.0.1"
     monkeypatch.setenv("BOOKSHELF_FORWARDED_ALLOW_IPS", "*")
     assert Settings.from_env().forwarded_allow_ips == "*"
+
+
+# --- 2026-12-02 review fixes -----------------------------------------------------------------
+
+
+def test_nan_and_oversized_numbers_are_rejected(admin_client: TestClient) -> None:
+    book_id = upload(admin_client, "n.epub", make_epub()).json()["id"]
+    bad = admin_client.put(
+        f"/api/books/{book_id}/position",
+        content='{"progress": "/body/DocFragment[1]", "fraction": NaN}',
+        headers={"content-type": "application/json"},
+    )
+    assert bad.status_code == 422
+    assert admin_client.get("/?page=1000000000000000000000").status_code == 422
+    assert admin_client.get(f"/read/{book_id}?fraction=nan").status_code == 422
+
+
+def test_kosync_registration_needs_an_md5_key(client: TestClient) -> None:
+    from bookshelf.routers import kosync
+
+    assert kosync._SYNC_KEY.fullmatch(md5_hex("secret"))
+    assert not kosync._SYNC_KEY.fullmatch("x" * 100)
+
+
+def test_store_book_never_overwrites(tmp_path: Path) -> None:
+    from bookshelf.storage import Storage
+
+    storage = Storage(tmp_path)
+    source = tmp_path / "src"
+    source.write_bytes(b"one")
+    first = storage.store_book(source, tmp_path / "lib", "A/B.epub")
+    source.write_bytes(b"two")
+    second = storage.store_book(source, tmp_path / "lib", "A/B.epub")
+    assert first != second
+    assert (tmp_path / "lib" / first).read_bytes() == b"one"
+
+
+@pytest.mark.parametrize("path", ["../x.epub", "/abs.epub", "http://evil/x", "a//b.epub"])
+def test_download_rejects_odd_artifact_paths(tmp_path: Path, path: str) -> None:
+    client = WebnovelClient("http://lncrawl.invalid", "u", "p")
+    artifact = Artifact("n", "epub", "x.epub", 0, path, 0)
+    with pytest.raises(WebnovelError):
+        client.download_epub(artifact, tmp_path / "out.epub")
+
+
+def test_deleting_a_user_removes_rows_before_files(admin_client: TestClient) -> None:
+    from bookshelf.services import users
+
+    app = admin_client.app
+    with app.state.sessionmaker() as db:
+        user = users.create_user(db, "temp", password="secret1")
+        users.delete_user(db, app.state.storage, user)
+        assert users.get_by_username(db, "temp") is None
+
+
+def test_metadata_edit_moves_the_file_only_when_the_layout_changes(
+    admin_client: TestClient,
+) -> None:
+    from bookshelf.services import library
+
+    book_id = upload(admin_client, "m.epub", make_epub(series=None)).json()["id"]
+    app = admin_client.app
+    storage = app.state.storage
+    with app.state.sessionmaker() as db:
+        book = db.get(Book, book_id)
+        root = storage.library_root(book.user_id)
+        own = root / "Own Layout" / "m.epub"  # as if registered in place by a scan
+        own.parent.mkdir(parents=True)
+        storage.find_book_file(book).replace(own)
+        book.file_path = "Own Layout/m.epub"
+        db.commit()
+        library.update_metadata(db, storage, book, description="changed")
+        assert book.file_path == "Own Layout/m.epub" and own.is_file()
+        library.update_metadata(db, storage, book, title="Renamed")
+        assert book.file_path != "Own Layout/m.epub"
+        assert storage.find_book_file(book) is not None
+
+
+def test_repeated_wrong_passwords_are_refused_without_checking(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bookshelf.services import users
+
+    for _ in range(5):
+        assert admin_client.get("/opds", auth=(ADMIN[0], "wrong")).status_code == 401
+    calls = []
+    monkeypatch.setattr(users, "authenticate", lambda *a: calls.append(a))
+    blocked = admin_client.get("/opds", auth=(ADMIN[0], ADMIN[1]))
+    assert blocked.status_code == 429 and int(blocked.headers["retry-after"]) > 0
+    assert calls == []  # no password check was made
+    sync = admin_client.get(
+        "/users/auth", headers={"x-auth-user": ADMIN[0], "x-auth-key": md5_hex(ADMIN[1])}
+    )
+    assert sync.status_code == 429 and sync.json()["code"] == 2001
+    login = admin_client.post("/login", data={"username": ADMIN[0], "password": ADMIN[1]})
+    assert login.status_code == 429
+
+
+def test_throttle_is_per_address_and_resets_on_success() -> None:
+    from bookshelf.throttle import LoginThrottle
+
+    throttle = LoginThrottle(limit=2, window=60)
+    throttle.failed("1.1.1.1", "Ann")
+    throttle.failed("1.1.1.1", "ann")
+    assert throttle.retry_after("1.1.1.1", "ANN") > 0
+    assert throttle.retry_after("2.2.2.2", "ann") == 0  # someone else can't lock Ann out
+    throttle.succeeded("1.1.1.1", "ann")
+    assert throttle.retry_after("1.1.1.1", "ann") == 0
+
+
+def test_webdav_quota(tmp_path: Path) -> None:
+    from bookshelf.config import Settings
+    from bookshelf.main import create_app
+
+    settings = Settings(data_dir=tmp_path / "data", max_webdav_mb=1)
+    with TestClient(create_app(settings)) as c:
+        c.post(
+            "/setup",
+            data={"username": ADMIN[0], "password": ADMIN[1], "password_confirm": ADMIN[1]},
+        )
+        half = b"x" * (600 * 1024)
+        assert c.put("/webdav/a.bin", content=half, auth=ADMIN).status_code == 201
+        assert c.put("/webdav/b.bin", content=half, auth=ADMIN).status_code == 507
+        assert c.put("/webdav/a.bin", content=half + b"y", auth=ADMIN).status_code == 204

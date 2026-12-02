@@ -35,6 +35,8 @@ class Settings:
     allow_registration: bool = False
     max_upload_mb: int = 200
     session_days: int = 30
+    # Most a user may keep in the WebDAV folder (KOReader statistics), in MB.
+    max_webdav_mb: int = 200
     # Set to true when Bookshelf is served over HTTPS (e.g. behind a reverse proxy).
     secure_cookies: bool = False
     # IANA time zone used to group reading statistics by day (standard TZ variable).
@@ -82,6 +84,7 @@ class Settings:
             allow_registration=_env_bool("BOOKSHELF_ALLOW_REGISTRATION", False),
             max_upload_mb=int(os.environ.get("BOOKSHELF_MAX_UPLOAD_MB", "200")),
             session_days=int(os.environ.get("BOOKSHELF_SESSION_DAYS", "30")),
+            max_webdav_mb=int(os.environ.get("BOOKSHELF_MAX_WEBDAV_MB", "200")),
             secure_cookies=_env_bool("BOOKSHELF_SECURE_COOKIES", False),
             timezone=os.environ.get("TZ", "UTC"),
             ingest_dir=_env_path("BOOKSHELF_INGEST_DIR"),
@@ -109,6 +112,10 @@ class Settings:
             return ZoneInfo(self.timezone)
         except (ZoneInfoNotFoundError, ValueError):
             return ZoneInfo("UTC")
+
+    @property
+    def max_webdav_bytes(self) -> int:
+        return self.max_webdav_mb * 1024 * 1024
 
     @property
     def max_upload_bytes(self) -> int:

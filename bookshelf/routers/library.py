@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from ..deps import DB, AppSettings, AppStorage, CurrentUser
@@ -40,7 +40,7 @@ def library_page(
     device: bool = False,
     group: bool = False,
     group_set: bool = False,
-    page: int = 1,
+    page: Annotated[int, Query(ge=1, le=100_000)] = 1,
 ) -> Response:
     """The library. ``group`` shows each series as one card; the form always sends
     ``group_set`` with it, and the choice is remembered for the next visit. The status
@@ -139,14 +139,30 @@ def scan_status(request: Request, _user: CurrentUser) -> JSONResponse:
     return JSONResponse(_scan_status(request))
 
 
+_TOO_LARGE = "The file is larger than the upload limit."
+
+
+def _too_large(request: Request, settings: AppSettings) -> bool:
+    """Whether the request says it is bigger than the upload limit. Checked from the headers,
+    before the body is read; ``library`` still counts the bytes it receives."""
+    try:
+        length = int(request.headers.get("content-length", ""))
+    except ValueError:
+        return False
+    return length > settings.max_upload_bytes + 1024 * 1024  # room for the multipart framing
+
+
 @router.post("/api/books")
 def upload_book(
+    request: Request,
     db: DB,
     user: CurrentUser,
     storage: AppStorage,
     settings: AppSettings,
     file: Annotated[UploadFile, File()],
 ) -> JSONResponse:
+    if _too_large(request, settings):
+        return JSONResponse({"error": _TOO_LARGE}, status_code=413)
     try:
         book = library.import_book(
             db,
@@ -374,6 +390,8 @@ def replace_book_file(
 ) -> Response:
     """Upload a new version of the book's file (book page, "Replace file")."""
     entry = _entry_or_404(db, user, book_id)
+    if _too_large(request, settings):
+        return _render_book(request, db, storage, user, entry, replace_error=_TOO_LARGE)
     try:
         library.replace_file(
             db,

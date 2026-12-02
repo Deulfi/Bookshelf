@@ -7,6 +7,34 @@ const EDGE = 2 // px from a section edge that counts as "at the edge"
 // a little longer than the paginator's scroll debounce (250 ms in paginator.js)
 const SCROLL_DEBOUNCE = 320
 
+// Book pages run in iframes that foliate sandboxes with `allow-same-origin allow-scripts`
+// (WebKit needs the latter for events), and they load from blob: URLs of this origin. A script
+// in a book would therefore act as the signed-in user. So no book page may run script: every
+// HTML/XHTML page gets a Content-Security-Policy first thing in its head, and SVG pages (where
+// a meta tag does nothing) lose their script elements and on* attributes.
+const BOOK_CSP = "script-src 'none'; object-src 'none'"
+const CSP_META = `<meta http-equiv="Content-Security-Policy" content="${BOOK_CSP}"/>`
+
+export function blockScripts(data, type) {
+    if (typeof data !== 'string') return data
+    if (type === 'image/svg+xml') {
+        const doc = new DOMParser().parseFromString(data, type)
+        for (const el of doc.querySelectorAll('script')) el.remove()
+        for (const el of doc.querySelectorAll('*'))
+            for (const attr of [...el.attributes])
+                if (/^on/i.test(attr.name)) el.removeAttribute(attr.name)
+        return new XMLSerializer().serializeToString(doc)
+    }
+    // foliate serializes the page, so the root and its head are plain, well-formed tags
+    const head = /<head(\s[^>]*)?>/i.exec(data)
+    if (head) return data.slice(0, head.index + head[0].length) + CSP_META + data.slice(head.index + head[0].length)
+    const root = /<html(\s[^>]*)?>/i.exec(data)
+    if (root) return data.slice(0, root.index + root[0].length) + `<head>${CSP_META}</head>` + data.slice(root.index + root[0].length)
+    return data
+}
+
+const PAGE_TYPES = ['application/xhtml+xml', 'text/html', 'image/svg+xml']
+
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve))
 
@@ -74,6 +102,11 @@ export class Engine extends EventTarget {
 
     async open(url) {
         await this.view.open(url)
+        // before any page is loaded (sections load on demand): see blockScripts
+        this.book?.transformTarget?.addEventListener('data', ({ detail }) => {
+            if (!PAGE_TYPES.includes(detail.type)) return
+            detail.data = Promise.resolve(detail.data).then(data => blockScripts(data, detail.type))
+        })
         this.view.addEventListener('relocate', e => this.#relocated(e.detail))
         // a link in the book (a footnote, a cross reference) is a jump too
         this.view.addEventListener('link', () => this.#jump())

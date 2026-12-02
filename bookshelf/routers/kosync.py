@@ -7,12 +7,14 @@ the official server, because the KOReader plugin depends on them.
 
 from __future__ import annotations
 
+import re
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from .. import deps
 from ..deps import DB, AppSettings
 from ..models import User
 from ..services import progress, users
@@ -20,6 +22,7 @@ from ..services import progress, users
 router = APIRouter(tags=["koreader-sync"])
 
 MAX_DOCUMENT_LENGTH = 128  # the ReadingProgress.document column
+_SYNC_KEY = re.compile(r"[0-9a-fA-F]{32}")
 MAX_PROGRESS_LENGTH = 4096  # an XPointer is a few hundred characters at most
 
 
@@ -40,13 +43,17 @@ async def kosync_error_handler(_request: Request, exc: KosyncError) -> JSONRespo
 
 
 def sync_user(
+    request: Request,
     db: DB,
     x_auth_user: Annotated[str | None, Header()] = None,
     x_auth_key: Annotated[str | None, Header()] = None,
 ) -> User:
     if not x_auth_user or not x_auth_key:
         raise unauthorized()
+    if deps.login_wait(request, x_auth_user):
+        raise KosyncError(429, 2001, deps.TOO_MANY_ATTEMPTS)
     user = users.authenticate_sync_key(db, x_auth_user, x_auth_key)
+    deps.login_result(request, x_auth_user, user)
     if user is None:
         raise unauthorized()
     return user
@@ -63,7 +70,7 @@ class RegisterRequest(BaseModel):
 class ProgressRequest(BaseModel):
     document: str = ""
     progress: str | int | float = ""  # an XPointer for reflowable books, a page number for PDFs
-    percentage: float = 0.0
+    percentage: float = Field(default=0.0, allow_inf_nan=False)
     device: str = ""
     device_id: str = ""
 
@@ -73,6 +80,8 @@ def register(payload: RegisterRequest, db: DB, settings: AppSettings) -> dict:
     if not settings.allow_registration:
         raise KosyncError(402, 2005, "User registration is disabled.")
     if not payload.username or not payload.password:
+        raise KosyncError(403, 2003, "Invalid request")
+    if not _SYNC_KEY.fullmatch(payload.password):  # KOReader sends md5(password)
         raise KosyncError(403, 2003, "Invalid request")
     if users.get_by_username(db, payload.username):
         raise KosyncError(402, 2002, "Username is already registered.")

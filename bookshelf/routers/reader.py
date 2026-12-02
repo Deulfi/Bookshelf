@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
@@ -34,7 +34,7 @@ def read_book(
     storage: AppStorage,
     book_id: int,
     at: str = "",
-    fraction: float | None = None,
+    fraction: Annotated[float | None, Query(allow_inf_nan=False)] = None,
 ) -> Response:
     """Read a book in the browser. Everything the reader needs is inlined as JSON.
 
@@ -85,11 +85,11 @@ class PositionBody(BaseModel):
 
     progress: str = Field(default="", max_length=4000)
     cfi: str = Field(default="", max_length=4000)
-    fraction: float
+    fraction: float = Field(allow_inf_nan=False)
     device: str = "Web reader"
     device_id: str = ""
     # Active reading time since the last successful update, for the reading statistics.
-    seconds: float = 0
+    seconds: float = Field(default=0, allow_inf_nan=False)
 
 
 def _position(record: ReadingProgress | None) -> dict[str, Any]:

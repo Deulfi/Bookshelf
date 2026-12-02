@@ -7,6 +7,7 @@ from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -33,6 +34,7 @@ from .routers import (
 from .services.scanner import LibraryScanner
 from .storage import Storage
 from .templating import render
+from .throttle import LoginThrottle
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -97,6 +99,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Bookshelf", version=__version__, docs_url=None, redoc_url=None)
     app.state.settings = settings
     app.state.storage = storage
+    app.state.throttle = LoginThrottle()
     app.state.sessionmaker = init_database(settings.database_url)
 
     static = VersionedStaticFiles(directory=STATIC_DIR)
@@ -137,6 +140,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(kosync.KosyncError, kosync.kosync_error_handler)
     app.add_exception_handler(LoginRequired, _login_required_handler)
     app.add_exception_handler(StarletteHTTPException, _http_error_handler)
+    app.add_exception_handler(RequestValidationError, _validation_error_handler)
 
     if settings.auth != "password":
         # Without a login cookie (SameSite=Lax), nothing else stops another website from
@@ -175,6 +179,13 @@ async def _login_required_handler(request: Request, _exc: Exception) -> Response
     if request.headers.get("HX-Request") == "true":
         return Response(status_code=204, headers={"HX-Redirect": target})
     return RedirectResponse(target, status_code=303)
+
+
+async def _validation_error_handler(_request: Request, exc: RequestValidationError) -> Response:
+    """FastAPI's 422, without echoing the rejected values: a NaN in them can't be written as
+    JSON, which would turn the 422 into a 500."""
+    errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in exc.errors()]
+    return JSONResponse({"detail": errors}, status_code=422)
 
 
 async def _http_error_handler(request: Request, exc: StarletteHTTPException) -> Response:

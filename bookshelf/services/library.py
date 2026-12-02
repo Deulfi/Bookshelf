@@ -450,9 +450,12 @@ def prune_missing(
         statement = statement.where(Book.user_id == user.id)
     missing: list[int] = []
     for row in db.execute(statement.execution_options(yield_per=500)):
-        if storage.is_ignored(row.file_path):  # e.g. imported before .stfolder was skipped
+        # Only names scans never look at (".stfolder" imported before it was skipped) count
+        # here. A book hidden by an ignore pattern stays: a mistyped pattern must not delete
+        # entries (and their edited metadata) of files that are still there.
+        if storage.is_hidden(row.file_path):
             if log:
-                log(f"removed #{row.id} “{row.title}”: ignored folder ({row.file_path})")
+                log(f"removed #{row.id} “{row.title}”: hidden folder ({row.file_path})")
             missing.append(row.id)
         elif storage.find_book_file(row) is None:  # only reads user_id and file_path
             if log:
@@ -736,6 +739,7 @@ def get_entry(db: Session, user: User, book_id: int) -> BookEntry | None:
 
 
 def update_metadata(db: Session, storage: Storage, book: Book, **changes: object) -> None:
+    layout_before = (book.title, book.author, book.series, book.series_index)
     title = str(changes.pop("title", "") or "").strip()
     if title:
         book.title = title[:500]
@@ -747,7 +751,10 @@ def update_metadata(db: Session, storage: Storage, book: Book, **changes: object
         book.series_index = changes["series_index"]  # type: ignore[assignment]
     old_path = book.file_path
     final: str | None = None
-    if storage.find_book_file(book) is not None:
+    # Files are only moved when what the path is made of changed: a book registered in place
+    # keeps its own layout (another tool may manage that folder) through any other edit.
+    layout_changed = layout_before != (book.title, book.author, book.series, book.series_index)
+    if layout_changed and storage.find_book_file(book) is not None:
         wanted = storage.schema_relative_path(
             book.author, book.series, book.title, book.format, book.series_index
         )

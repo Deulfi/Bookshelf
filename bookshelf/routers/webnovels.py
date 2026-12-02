@@ -65,7 +65,7 @@ def add_webnovel(
     return RedirectResponse("/webnovels", status_code=303)
 
 
-@router.get("/webnovels/{import_id}/status")
+@router.post("/webnovels/{import_id}/status")
 def webnovel_status(
     request: Request,
     db: DB,
@@ -128,8 +128,8 @@ def cancel_webnovel(db: DB, user: CurrentUser, settings: AppSettings, import_id:
 
 
 @router.post("/webnovels/{import_id}/delete")
-def delete_webnovel(db: DB, user: CurrentUser, import_id: int) -> Response:
+def delete_webnovel(db: DB, user: CurrentUser, settings: AppSettings, import_id: int) -> Response:
     record = webnovels.get_import(db, user, import_id)
     if record is not None:
-        webnovels.delete_import(db, record)
+        webnovels.delete_import(db, record, settings)
     return RedirectResponse("/webnovels", status_code=303)

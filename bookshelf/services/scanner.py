@@ -41,6 +41,7 @@ class LibraryScanner:
         self._storage = storage
         self._state_file = state_file
         self._lock = threading.Lock()
+        self._state_lock = threading.Lock()
         self._started_at = 0.0
         self.last_result: ScanResult | None = None
         storage.extra_ignore = tuple(p.casefold() for p in self.ignore_patterns)
@@ -62,7 +63,12 @@ class LibraryScanner:
         return state if isinstance(state, dict) else {}
 
     def _save_state(self, **changes: object) -> None:
-        self._state_file.write_text(json.dumps({**self._state(), **changes}))
+        """Merge ``changes`` into the state file. Settings requests run in parallel threads, so
+        this is serialized, and the file is replaced as a whole: a crash never leaves half of it."""
+        with self._state_lock:
+            temp = self._state_file.with_name(self._state_file.name + ".tmp")
+            temp.write_text(json.dumps({**self._state(), **changes}))
+            temp.replace(self._state_file)
 
     @property
     def interval_minutes(self) -> int:

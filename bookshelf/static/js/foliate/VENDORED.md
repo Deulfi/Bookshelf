@@ -105,3 +105,15 @@ public methods and events.
   `../reader/engine.js` waits for the layout to settle, moves the view, then makes one more
   1px scroll after the paginator's 250 ms debounce: that one counts, and the anchor becomes
   what is on screen.
+
+## Scripts in books are blocked outside the vendored copy
+
+foliate sandboxes book pages with `allow-same-origin allow-scripts` and loads them from blob: URLs of
+our origin, and its loader only drops script *files*: inline `<script>`, `on*=` handlers and
+`javascript:` links would run as the signed-in user. `reader/engine.js` (`blockScripts`) therefore
+listens to the loader's `data` event and puts a `Content-Security-Policy` meta tag
+(`script-src 'none'; object-src 'none'`) first in every HTML/XHTML page, and strips scripts and
+`on*` attributes from SVG pages. When updating foliate, check that the `transformTarget` `data`
+event still exists and still sees page text before it becomes a blob. To test: upload an EPUB whose
+page has an inline script and an `onerror` handler that set `window.top.x`, open it in the reader,
+and check that `window.x` stays undefined (the console logs CSP violations).

@@ -27,6 +27,7 @@ router = APIRouter(prefix="/api/v1/koreader", tags=["bookorbit"])
 
 MAX_BOOKS_PER_REQUEST = 50  # BookOrbit's limits, which Readest chunks its uploads to
 MAX_EVENTS_PER_REQUEST = 500
+_MAX_INT = 2**31 - 1  # well inside SQLite's 64-bit integers
 _HASH = re.compile(r"[0-9a-f]{32}")
 
 router.add_api_route("/users/auth", kosync.authorize, methods=["GET"])
@@ -45,10 +46,10 @@ class MatchCheckRequest(DeviceFields):
 
 
 class PageStatsEvent(BaseModel):
-    page: int
-    startTime: int
-    durationSeconds: int
-    totalPages: int
+    page: int = Field(ge=0, le=_MAX_INT)
+    startTime: int = Field(ge=0, le=_MAX_INT)
+    durationSeconds: int = Field(ge=0, le=_MAX_INT)
+    totalPages: int = Field(ge=0, le=_MAX_INT)
 
 
 class PageStatsBook(BaseModel):

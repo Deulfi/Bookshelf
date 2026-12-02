@@ -7,7 +7,16 @@ from typing import Annotated
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse, Response
 
-from ..deps import DB, SESSION_COOKIE, AppSettings, OptionalUser, set_session_cookie
+from ..deps import (
+    DB,
+    SESSION_COOKIE,
+    TOO_MANY_ATTEMPTS,
+    AppSettings,
+    OptionalUser,
+    login_result,
+    login_wait,
+    set_session_cookie,
+)
 from ..services import sessions, users
 from ..templating import render
 
@@ -83,13 +92,17 @@ def login(
 ) -> Response:
     if settings.auth != "password":
         return RedirectResponse("/", status_code=303)
-    user = users.authenticate(db, username, password)
+    wait = login_wait(request, username)
+    user = None if wait else users.authenticate(db, username, password)
+    if not wait:
+        login_result(request, username, user)
     if user is None:
         return render(
             request,
             "login.html",
-            status_code=401,
-            error="Wrong username or password.",
+            status_code=429 if wait else 401,
+            error=TOO_MANY_ATTEMPTS if wait else "Wrong username or password.",
+            headers={"Retry-After": str(wait)} if wait else None,
             username=username,
             next=_safe_next(next),
         )

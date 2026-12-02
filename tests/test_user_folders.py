@@ -162,23 +162,26 @@ def test_scan_skips_dot_folders_and_ignore_patterns(admin_client: TestClient) ->
     assert "Old Version" not in page and "Hidden File" not in page and "Synology" not in page
 
 
-def test_scan_removes_entries_from_ignored_folders_but_keeps_files(
+def test_ignore_pattern_keeps_entries_but_hidden_folders_are_dropped(
     admin_client: TestClient,
 ) -> None:
+    """A mistyped ignore pattern must not delete entries of files that are still there; names
+    starting with "." (never scanned) still lose their entries."""
     _wait_for_scanner(admin_client)
     admin = _user(admin_client, "admin")
     storage = admin_client.app.state.storage
     folder = storage.library_root(admin.id)
     path = _drop(folder, "Sync/Book.epub", make_epub(title="Synced Copy", series=None))
     assert admin_client.app.state.scanner.run_scan(admin.id).imported == 1
-    storage.scan_ignore = ("sync",)  # e.g. the user adds the folder to BOOKSHELF_SCAN_IGNORE
+    storage.scan_ignore = ("sync",)
     try:
         result = admin_client.app.state.scanner.run_scan(admin.id)
     finally:
         storage.scan_ignore = ()
-    assert result.removed == 1
-    assert "Synced Copy" not in admin_client.get("/").text
-    assert path.is_file()  # a scan never deletes book files
+    assert result.removed == 0
+    assert "Synced Copy" in admin_client.get("/").text
+    assert path.is_file()
+    assert storage.is_hidden(".stfolder/x.epub") and not storage.is_hidden("Sync/Book.epub")
 
 
 def test_scan_ignore_setting_from_env(monkeypatch) -> None:

@@ -6,8 +6,9 @@ Authentication is HTTP Basic with the regular Bookshelf username and password.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 
 from ..deps import DB, AppStorage, BasicAuthUser
@@ -70,7 +71,7 @@ def catalog_books(
     status: str = "all",
     sort: str = "recent",
     device: bool = False,
-    page: int = 1,
+    page: Annotated[int, Query(ge=1, le=100_000)] = 1,
 ) -> Response:
     titles = {key: section_title for key, section_title, *_ in _SECTIONS}
     if q:
@@ -83,7 +84,12 @@ def catalog_books(
 
 
 @router.get("/sync")
-def catalog_sync(request: Request, db: DB, user: BasicAuthUser, page: int = 1) -> Response:
+def catalog_sync(
+    request: Request,
+    db: DB,
+    user: BasicAuthUser,
+    page: Annotated[int, Query(ge=1, le=100_000)] = 1,
+) -> Response:
     """Books marked for e-readers, most recently marked first (for KOReader's OPDS sync)."""
     title = "Marked for e-reader"
     return _acquisition_feed(request, db, user, title, "", "all", "device", True, page)

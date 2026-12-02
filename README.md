@@ -105,6 +105,7 @@ Set these in `.env` (see [.env.example](.env.example)). All of them are optional
 | `BOOKSHELF_HOST_PORT` | `8080` | Port on the host |
 | `BOOKSHELF_ALLOW_REGISTRATION` | `false` | Allow KOReader to create accounts via *Register* |
 | `BOOKSHELF_MAX_UPLOAD_MB` | `200` | Maximum size of a single upload |
+| `BOOKSHELF_MAX_WEBDAV_MB` | `200` | Most a user may store in the WebDAV folder |
 | `BOOKSHELF_SESSION_DAYS` | `30` | How long a web login lasts |
 | `BOOKSHELF_SECURE_COOKIES` | `false` | Set to `true` when served over HTTPS |
 | `BOOKSHELF_INGEST_DIR` | *(empty)* | Shared library folder, e.g. a NAS share (empty = one folder per user in the data dir) |

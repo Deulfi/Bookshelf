@@ -104,13 +104,41 @@ AdminUser = Annotated[User, Depends(admin_user)]
 _basic = HTTPBasic(realm="Bookshelf", auto_error=False)
 
 
+def client_address(request: Request) -> str:
+    """The client's address (the one from ``X-Forwarded-For`` when a trusted proxy sent it)."""
+    return request.client.host if request.client else ""
+
+
+def login_wait(request: Request, username: str) -> int:
+    """Seconds this client has to wait before trying ``username`` again (0 = go ahead)."""
+    return request.app.state.throttle.retry_after(client_address(request), username)
+
+
+def login_result(request: Request, username: str, user: User | None) -> None:
+    """Tell the throttle how an attempt went."""
+    throttle = request.app.state.throttle
+    if user is None:
+        throttle.failed(client_address(request), username)
+    else:
+        throttle.succeeded(client_address(request), username)
+
+
+TOO_MANY_ATTEMPTS = "Too many failed attempts. Try again in a few minutes."
+
+
 def basic_auth_user(
-    db: DB, credentials: Annotated[HTTPBasicCredentials | None, Depends(_basic)]
+    request: Request, db: DB, credentials: Annotated[HTTPBasicCredentials | None, Depends(_basic)]
 ) -> User:
     """HTTP Basic authentication for device clients (OPDS, WebDAV). Never uses cookies."""
-    user = (
-        users.authenticate(db, credentials.username, credentials.password) if credentials else None
-    )
+    user = None
+    if credentials:
+        wait = login_wait(request, credentials.username)
+        if wait:
+            raise HTTPException(
+                status_code=429, detail=TOO_MANY_ATTEMPTS, headers={"Retry-After": str(wait)}
+            )
+        user = users.authenticate(db, credentials.username, credentials.password)
+        login_result(request, credentials.username, user)
     if user is None:
         raise HTTPException(
             status_code=401,

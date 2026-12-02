@@ -335,7 +335,7 @@ def test_a_refresh_says_it_is_checking_for_chapters_not_building(
     fake = FakeClient(make_epub(), {"job-latest": _running("job-latest", 40)})
     _use(monkeypatch, fake)
     configured_client.post(f"/webnovels/{rid}/refresh", follow_redirects=False)
-    card = configured_client.get(f"/webnovels/{rid}/status").text
+    card = configured_client.post(f"/webnovels/{rid}/status").text
     assert "Checking for new chapters… 40%" in card
 
 
@@ -372,10 +372,10 @@ def test_tab_load_does_not_wait_for_lncrawl(
 
     monkeypatch.setattr(fake, "job", unreachable)
     page = configured_client.get("/webnovels").text
-    assert f'hx-get="/webnovels/{rid}/status" hx-trigger="load, every 10s"' in page
+    assert f'hx-post="/webnovels/{rid}/status" hx-trigger="load, every 10s"' in page
 
     monkeypatch.setattr(fake, "job", lambda job_id: _running(job_id, 20))
-    card = configured_client.get(f"/webnovels/{rid}/status").text
+    card = configured_client.post(f"/webnovels/{rid}/status").text
     assert 'hx-trigger="every 10s"' in card  # a polled card doesn't poll again at once
 
 
@@ -474,10 +474,10 @@ def test_add_then_poll_renders_cards_and_imports(
     # The crawl and render finish on lncrawl; each poll advances one step.
     fake.jobs["job-fetch"] = _done("job-fetch", novel_id="nv1")
     fake.jobs["job-render"] = _done("job-render")
-    first = configured_client.get(f"/webnovels/{rid}/status").text
-    assert "hx-get" in first  # fetch done -> rendering; still polling
-    second = configured_client.get(f"/webnovels/{rid}/status").text
-    assert "hx-get" not in second  # imported: polling stops
+    first = configured_client.post(f"/webnovels/{rid}/status").text
+    assert "hx-post" in first  # fetch done -> rendering; still polling
+    second = configured_client.post(f"/webnovels/{rid}/status").text
+    assert "hx-post" not in second  # imported: polling stops
 
     with configured_client.app.state.sessionmaker() as db:
         record = db.get(WebnovelImport, rid)

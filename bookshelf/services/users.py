@@ -70,7 +70,11 @@ def create_user(
 
     user = User(username=name, password_hash=password_hash, is_admin=is_admin)
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # the same name was taken between the check and the insert
+        db.rollback()
+        raise UserError("This username is already taken.") from None
     return user
 
 
@@ -86,7 +90,12 @@ def single_user(db: Session) -> User:
     if user is None:
         user = db.scalar(select(User).order_by(User.id).limit(1))
     if user is None:
-        user = create_user(db, "admin", password=_random_password(), is_admin=True)
+        try:
+            user = create_user(db, "admin", password=_random_password(), is_admin=True)
+        except UserError:  # two first requests at once: the other one created it
+            user = db.scalar(select(User).order_by(User.id).limit(1))
+            if user is None:
+                raise
     return user
 
 
@@ -128,19 +137,20 @@ def authenticate_sync_key(db: Session, username: str, key: str) -> User | None:
 
 
 def delete_user(db: Session, storage: Storage, user: User) -> None:
-    # Stream just the columns that locate each file: a library can hold tens of thousands of
-    # books, and the rows themselves go with the user through ON DELETE CASCADE.
+    # Just the columns that locate each file: a library can hold tens of thousands of books,
+    # and the rows themselves go with the user through ON DELETE CASCADE.
     rows = db.execute(
-        select(Book.id, Book.user_id, Book.file_path)
-        .where(Book.user_id == user.id)
-        .execution_options(yield_per=500)
-    )
-    for row in rows:
-        storage.delete_book_files(row)
-    storage.delete_user_dir(user.id)
-    storage.user_reader_config(user.id, user.username).unlink(missing_ok=True)
+        select(Book.id, Book.user_id, Book.file_path).where(Book.user_id == user.id)
+    ).all()
+    user_id, username = user.id, user.username
+    # The rows go first: if this fails, no file has been deleted. (The reverse would leave
+    # books that point at missing files, in a shared ingest folder for everyone.)
     db.delete(user)
     db.commit()
+    for row in rows:
+        storage.delete_book_files(row)
+    storage.delete_user_dir(user_id)
+    storage.user_reader_config(user_id, username).unlink(missing_ok=True)
 
 
 def _validate_password(password: str) -> None:

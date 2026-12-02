@@ -27,6 +27,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..db import IN_CHUNK
@@ -122,6 +123,22 @@ def last_synced(path: Path) -> datetime | None:
         return None
 
 
+def _hour_bucket(db: Session, key: tuple[int, str, int]) -> WebReadingTime:
+    """The hour bucket for (user, document, hour), created if needed. Two requests in the same
+    hour can both find it missing; the one that loses the insert uses the winner's row."""
+    row = db.get(WebReadingTime, key)
+    if row is None:
+        try:
+            with db.begin_nested():
+                row = WebReadingTime(user_id=key[0], document=key[1], hour=key[2], seconds=0)
+                db.add(row)
+        except IntegrityError:
+            row = db.get(WebReadingTime, key)
+            if row is None:
+                raise
+    return row
+
+
 def add_web_time(
     db: Session,
     user_id: int,
@@ -143,10 +160,7 @@ def add_web_time(
         return
     now = int(time.time()) if now is None else now
     key = (user_id, document, now - now % 3600)
-    row = db.get(WebReadingTime, key)
-    if row is None:
-        row = WebReadingTime(user_id=user_id, document=document, hour=key[2], seconds=0)
-        db.add(row)
+    row = _hour_bucket(db, key)
     row.seconds += seconds
     row.last_read = now
 
@@ -250,10 +264,7 @@ def add_page_events(
             )
         )
         key = (user_id, document, start - start % 3600)
-        bucket = db.get(WebReadingTime, key)
-        if bucket is None:
-            bucket = WebReadingTime(user_id=user_id, document=document, hour=key[2], seconds=0)
-            db.add(bucket)
+        bucket = _hour_bucket(db, key)
         bucket.seconds += seconds
         bucket.last_read = max(bucket.last_read or 0, end)
 

@@ -79,6 +79,12 @@ class Storage:
             fnmatchcase(folded, p) for p in (*self.scan_ignore, *self.extra_ignore)
         )
 
+    @staticmethod
+    def is_hidden(relative: str) -> bool:
+        """True if a path below a library root has a part starting with "." (Syncthing's
+        .stfolder, sync temp files): always skipped, whatever the ignore patterns say."""
+        return any(part.startswith(".") for part in PurePosixPath(relative).parts)
+
     def is_ignored(self, relative: str) -> bool:
         """True if a path below a library root is skipped by scans."""
         return any(self._ignored_name(part) for part in PurePosixPath(relative).parts)
@@ -165,11 +171,19 @@ class Storage:
 
     def store_book(self, source: Path, root: Path, relative: str) -> str:
         """Copy a temp file into ``root`` without overwriting; returns the path used."""
-        relative = self.unique_relative(root, relative)
-        target = root / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, target)
-        return relative
+        while True:
+            relative = self.unique_relative(root, relative)
+            target = root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                # Exclusive create: a second upload of the same title that picked this name at
+                # the same moment must not overwrite the first file.
+                with source.open("rb") as src, target.open("xb") as out:
+                    shutil.copyfileobj(src, out, 1024 * 1024)
+            except FileExistsError:
+                continue
+            shutil.copystat(source, target)
+            return relative
 
     def replace_book_file(self, book: Book, source: Path, fmt: str) -> str:
         """Put ``source`` where ``book``'s file is (a new version of it) and return the path

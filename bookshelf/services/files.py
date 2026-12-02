@@ -49,6 +49,10 @@ class FileStore:
         files = (self.get(path.name) for path in self.directory.iterdir())
         return sorted((f for f in files if f is not None), key=lambda f: f.name.casefold())
 
+    def total_size(self, exclude: str | None = None) -> int:
+        """Bytes stored, not counting the file ``exclude`` (the one being replaced)."""
+        return sum(f.size for f in self.list() if f.name != exclude)
+
     def get(self, name: str) -> StoredFile | None:
         if not is_valid_name(name):
             return None

@@ -1,6 +1,6 @@
 {#- A running card polls its status: once as soon as the tab loads (poll_now, set by the page
     only, so a card returned by the poll does not poll again at once), then every 10 seconds. -#}
-<article class="card webnovel-item" id="webnovel-{{ item.id }}"{% if item.state == 'running' %} hx-get="/webnovels/{{ item.id }}/status" hx-trigger="{{ 'load, ' if poll_now }}every 10s" hx-target="this" hx-swap="outerHTML"{% endif %}>
+<article class="card webnovel-item" id="webnovel-{{ item.id }}"{% if item.state == 'running' %} hx-post="/webnovels/{{ item.id }}/status" hx-trigger="{{ 'load, ' if poll_now }}every 10s" hx-target="this" hx-swap="outerHTML"{% endif %}>
   <h2 class="webnovel-title">
     {% if item.book_id %}<a class="link" href="/books/{{ item.book_id }}">{{ item.title }}</a>{% else %}{{ item.title }}{% endif %}
   </h2>

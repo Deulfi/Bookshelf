@@ -13,6 +13,7 @@ from urllib.parse import quote
 from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 
 from ..deps import AppSettings, AppStorage, BasicAuthUser
@@ -132,6 +133,7 @@ async def upload(
     name = _file_name(name)
     store = _store(storage, user)
     temp_path = store.new_temp_path()
+    room = settings.max_webdav_bytes - store.total_size(exclude=name)
     try:
         size = 0
         with temp_path.open("wb") as out:
@@ -139,9 +141,12 @@ async def upload(
                 size += len(chunk)
                 if size > settings.max_upload_bytes:
                     raise HTTPException(status_code=413, detail="File too large.")
-                out.write(chunk)
-        # No awaits from here on: check-and-replace is atomic within the event loop.
-        created = store.commit(
+                if size > room:
+                    raise HTTPException(status_code=507, detail="Your WebDAV storage is full.")
+                await run_in_threadpool(out.write, chunk)
+        # The store's lock makes check-and-replace atomic between threads.
+        created = await run_in_threadpool(
+            store.commit,
             temp_path,
             name,
             if_match=request.headers.get("if-match"),

@@ -31,10 +31,11 @@ standalone probe of the same endpoints.
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import IntEnum
 from pathlib import Path
 from typing import Any
@@ -45,6 +46,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import Settings
+from ..db import utcnow
 from ..models import Book, User, WebnovelImport
 from ..storage import Storage
 from . import chapters, library
@@ -313,10 +315,23 @@ class WebnovelClient:
         """Stream the EPUB to ``dest``. The /static guard reads the token from the query
         string (the Authorization header is ignored there), so a login token is passed."""
         dest.parent.mkdir(parents=True, exist_ok=True)
+        # The path comes from the server's reply and goes next to a login token: only a plain
+        # relative path is followed, and never a redirect (which would carry the token along).
+        parts = artifact.output_file.split("/")
+        if (
+            not artifact.output_file
+            or artifact.output_file.startswith(("/", "\\"))
+            or "://" in artifact.output_file
+            or any(part in ("", ".", "..") or "\\" in part for part in parts)
+        ):
+            raise WebnovelError("The web-novel server sent an unexpected file path.")
         token = self._login_token()
         try:
             with self._http.stream(
-                "GET", f"/static/{artifact.output_file}", params={"token": token}
+                "GET",
+                f"/static/{artifact.output_file}",
+                params={"token": token},
+                follow_redirects=False,
             ) as resp:
                 resp.raise_for_status()
                 limit = self._max_download_bytes
@@ -360,6 +375,9 @@ class WebnovelClient:
 #   update  fetch-latest: missing chapters and a fresh EPUB, then import it
 
 _LOG_LINES = 50
+LOST_CONTACT_LIMIT = timedelta(hours=24)
+_advancing: set[int] = set()  # ids of imports being advanced right now (this process)
+_advancing_lock = threading.Lock()
 
 
 def _clean_url(url: str | None) -> str:
@@ -401,8 +419,17 @@ def for_book(db: Session, user: User, book_id: int) -> WebnovelImport | None:
     )
 
 
-def delete_import(db: Session, record: WebnovelImport) -> None:
-    """Remove the tracking row only; the imported book, if any, stays in the library."""
+def delete_import(db: Session, record: WebnovelImport, settings: Settings | None = None) -> None:
+    """Remove the tracking row (and stop a running crawl); the imported book, if any, stays in
+    the library."""
+    if settings is not None and record.state == "running" and record.job_id:
+        client = WebnovelClient.from_settings(settings)
+        if client is not None:
+            try:
+                with client:
+                    client.cancel_job(record.job_id)
+            except WebnovelError:
+                pass  # best effort, like cancel_import
     db.delete(record)
     db.commit()
 
@@ -525,6 +552,22 @@ def advance(
     """Move a running import forward by one lncrawl job; a no-op once it is ready or failed."""
     if record.state != "running" or not record.job_id:
         return record
+    # One step at a time per import: the card polls every few seconds and a download can take
+    # longer, so a second poll (or tab) would otherwise repeat the step.
+    with _advancing_lock:
+        if record.id in _advancing:
+            return record
+        _advancing.add(record.id)
+    try:
+        return _advance(db, storage, settings, user, record)
+    finally:
+        with _advancing_lock:
+            _advancing.discard(record.id)
+
+
+def _advance(
+    db: Session, storage: Storage, settings: Settings, user: User, record: WebnovelImport
+) -> WebnovelImport:
     client = WebnovelClient.from_settings(settings)
     if client is None:
         _fail(db, record, "Web-novel fetching is not configured.")
@@ -548,8 +591,14 @@ def advance(
     except WebnovelUnavailable:
         # A busy or briefly unreachable lncrawl: leave the import running and retry next poll,
         # rather than failing a crawl that lncrawl is finishing fine.
-        record.message = "Lost contact with the web-novel server; will retry."
-        db.commit()
+        lost = "Lost contact with the web-novel server; will retry."
+        # The message only changes on the first failed poll, so ``updated_at`` is when contact
+        # was lost: give up after a day instead of polling a dead server for ever.
+        if record.message == lost and utcnow() - record.updated_at > LOST_CONTACT_LIMIT:
+            _fail(db, record, "Lost contact with the web-novel server for too long.")
+        else:
+            record.message = lost
+            db.commit()
     except WebnovelError as exc:
         _fail(db, record, str(exc))
     return record
