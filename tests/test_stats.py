@@ -386,3 +386,63 @@ def test_delete_web_session_removes_its_time(admin_client: TestClient, client: T
     assert "No statistics yet" in admin_client.get("/stats").text  # its time is gone too
     with admin_client.app.state.sessionmaker() as db:
         assert db.scalar(select(func.count()).select_from(WebReadingTime)) == 0
+
+
+def test_sessions_show_the_chapters_they_started_and_ended_in(admin_client: TestClient) -> None:
+    from .conftest import make_chapter_epub
+
+    book_id = upload(admin_client, "c.epub", make_chapter_epub("Serial", chapters=5)).json()["id"]
+
+    def put(chapter: int, fraction: float, seconds: float) -> None:
+        response = admin_client.put(
+            f"/api/books/{book_id}/position",
+            json={
+                "progress": f"/body/DocFragment[{chapter}]/body/p[3]",
+                "fraction": fraction,
+                "seconds": seconds,
+            },
+        )
+        assert response.status_code == 200
+
+    put(2, 0.30, 0)  # a position without time: the next session starts here
+    put(4, 0.70, 120)
+    page = admin_client.get(f"/books/{book_id}").text
+    assert "Ch. 2 → 4" in page
+    assert "30% → 70%" in page
+    assert 'class="session-chapter muted" title="Chapter 4"' in page  # end chapter's title
+
+    put(4, 0.72, 30)  # same sitting: still one row, starting chapter unchanged
+    assert admin_client.get(f"/books/{book_id}").text.count('class="session"') == 1
+
+
+def test_a_session_inside_one_chapter_names_just_that_chapter(admin_client: TestClient) -> None:
+    from .conftest import make_chapter_epub
+
+    book_id = upload(admin_client, "c.epub", make_chapter_epub("Serial", chapters=5)).json()["id"]
+    for seconds in (0, 60):
+        admin_client.put(
+            f"/api/books/{book_id}/position",
+            json={
+                "progress": "/body/DocFragment[3]/body/p[1]",
+                "fraction": 0.5,
+                "seconds": seconds,
+            },
+        )
+    page = admin_client.get(f"/books/{book_id}").text
+    assert "Ch. 3 ·" in page and "→ 3" not in page
+
+
+def test_sessions_without_a_position_use_the_fraction_for_chapters(
+    admin_client: TestClient,
+) -> None:
+    from bookshelf.services.reading_stats import add_web_time
+
+    from .conftest import make_chapter_epub
+
+    book_id = upload(admin_client, "c.epub", make_chapter_epub("Serial", chapters=4)).json()["id"]
+    page = admin_client.get(f"/books/{book_id}").text
+    md5 = page.split('KOReader document ID</dt><dd class="mono">')[1][:32]
+    with admin_client.app.state.sessionmaker() as db:  # like sessions saved before positions
+        add_web_time(db, _admin_id(admin_client), md5, 60, 1_800_000_000, fraction=0.9)
+    page = admin_client.get(f"/books/{book_id}").text
+    assert "Ch. 4 ·" in page

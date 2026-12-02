@@ -632,3 +632,52 @@ def test_book_page_shows_the_refresh_button(
     page = configured_client.get(f"/books/{book_id}").text
     assert f"/webnovels/{rid}/refresh" in page
     assert "Check for new chapters" in page
+
+
+def _linked_book(
+    client: TestClient, state: str, novel_id: str | None, title: str = "Serial"
+) -> tuple[int, int]:
+    book_id = upload(client, f"{title}.epub", make_epub(title=title)).json()["id"]
+    with client.app.state.sessionmaker() as db:
+        user = db.scalar(select(User))
+        record = WebnovelImport(
+            user_id=user.id, book_id=book_id, source_url=URL, state=state, novel_id=novel_id
+        )
+        db.add(record)
+        db.commit()
+        return book_id, record.id
+
+
+def test_book_page_offers_try_again_for_a_failed_link(configured_client: TestClient) -> None:
+    book_id, rid = _linked_book(configured_client, "failed", None)  # failed before a novel id
+    page = configured_client.get(f"/books/{book_id}").text
+    assert f"/webnovels/{rid}/retry" in page and "Try again" in page
+    assert "Check for new chapters" not in page
+
+
+def test_book_page_offers_cancel_while_running_and_refresh_when_ready(
+    configured_client: TestClient,
+) -> None:
+    book_id, rid = _linked_book(configured_client, "running", None)
+    page = configured_client.get(f"/books/{book_id}").text
+    assert f"/webnovels/{rid}/cancel" in page and "Fetching" in page
+    book_id, rid = _linked_book(configured_client, "ready", "nv1", "Other")
+    assert f"/webnovels/{rid}/refresh" in configured_client.get(f"/books/{book_id}").text
+
+
+def test_retry_from_the_book_page_returns_to_it(
+    configured_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    book_id, rid = _linked_book(configured_client, "failed", None)
+    _use(monkeypatch, FakeClient(b"", {}))
+    resp = configured_client.post(
+        f"/webnovels/{rid}/retry", data={"next": f"/books/{book_id}"}, follow_redirects=False
+    )
+    assert resp.headers["location"] == f"/books/{book_id}"
+    with configured_client.app.state.sessionmaker() as db:
+        assert db.get(WebnovelImport, rid).state == "running"
+    # Only book pages are accepted as a target.
+    resp = configured_client.post(
+        f"/webnovels/{rid}/cancel", data={"next": "https://evil.test/"}, follow_redirects=False
+    )
+    assert resp.headers["location"] == "/webnovels"

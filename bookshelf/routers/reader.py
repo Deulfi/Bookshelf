@@ -122,6 +122,7 @@ def put_position(body: PositionBody, db: DB, user: CurrentUser, book_id: int) ->
         return JSONResponse({"error": "No position given."}, status_code=422)
     before = progress.get_progress(db, user.id, entry.book.partial_md5)
     previous_fraction = before.percentage if before is not None else None
+    previous_position = before.progress if before is not None else ""
     record = progress.save_progress(
         db,
         user.id,
@@ -138,6 +139,7 @@ def put_position(body: PositionBody, db: DB, user: CurrentUser, book_id: int) ->
         body.seconds,
         fraction=record.percentage,
         previous_fraction=previous_fraction,
+        previous_position=previous_position,
         device=record.device,
         device_id=record.device_id,
         position=record.progress,

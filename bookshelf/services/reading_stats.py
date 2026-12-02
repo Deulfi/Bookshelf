@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 from ..db import IN_CHUNK
 from ..models import Book, PageStatEvent, ReadingSession, WebReadingTime
 from ..storage import Storage
+from . import chapters
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +75,8 @@ class SessionRow:
     seconds: int
     source: str  # "Web reader", "KOReader", ...
     detail: str  # what was read: "12% → 15%" or "pages 30–52 of 534"
+    chapters: str = ""  # "Ch. 12 → 15" (EPUBs with chapters), "" if unknown
+    chapter_title: str = ""  # title of the chapter the session ended in
     # Where the session ended, to resume there: a position (XPointer/CFI) and/or a fraction.
     resume_position: str = ""
     resume_fraction: float | None = None
@@ -148,13 +151,15 @@ def add_web_time(
     *,
     fraction: float | None = None,
     previous_fraction: float | None = None,
+    previous_position: str = "",
     device: str = "Web reader",
     device_id: str = "",
     position: str = "",
 ) -> None:
     """Add reading time reported by the browser reader: to the current hour's bucket (totals,
     calendar) and to this device's current session (the book page's log). ``fraction`` and
-    ``position`` are where the reading ended, ``previous_fraction`` the progress before it."""
+    ``position`` are where the reading ended, ``previous_fraction`` and ``previous_position`` the
+    progress before it."""
     seconds = min(int(seconds), MAX_WEB_SECONDS)
     if seconds <= 0 or not document:
         return
@@ -192,6 +197,7 @@ def add_web_time(
                 seconds=seconds,
                 start_fraction=previous_fraction if previous_fraction is not None else end,
                 end_fraction=end,
+                start_position=previous_position if previous_fraction is not None else position,
                 end_position=position,
             )
         )
@@ -442,9 +448,11 @@ def book_sessions(
     user_id: int,
     offset: int = 0,
     limit: int = 10,
+    outline: chapters.Outline | None = None,
 ) -> tuple[list[SessionRow], bool]:
     """Reading sessions of one book from the web reader and KOReader, newest first, and
-    whether there are more after this page."""
+    whether there are more after this page. With the book's ``outline``, rows say which chapters
+    they started and ended in."""
     rows: list[tuple[int, SessionRow]] = []
     for session in db.scalars(
         select(ReadingSession)
@@ -453,6 +461,11 @@ def book_sessions(
         .limit(SESSIONS_PER_SOURCE)
     ):
         detail = f"{_percent(session.start_fraction)} → {_percent(session.end_fraction)}"
+        label, title = _chapter_span(
+            outline,
+            (session.start_position, session.start_fraction),
+            (session.end_position, session.end_fraction),
+        )
         rows.append(
             (
                 session.started_at,
@@ -461,6 +474,8 @@ def book_sessions(
                     seconds=session.seconds,
                     source=session.device or "Web reader",
                     detail=detail,
+                    chapters=label,
+                    chapter_title=title,
                     resume_position=session.end_position,
                     resume_fraction=session.end_fraction,
                     id=session.id,
@@ -471,6 +486,9 @@ def book_sessions(
         pages = f"page {first}" if first == last else f"pages {first}–{last}"
         if total:
             pages += f" of {total}"
+        fraction_first = min(first / total, 1.0) if total else None
+        fraction_last = min(end_page / total, 1.0) if total else None
+        label, title = _chapter_span(outline, ("", fraction_first), ("", fraction_last))
         rows.append(
             (
                 started,
@@ -479,6 +497,8 @@ def book_sessions(
                     seconds=seconds,
                     source="KOReader",
                     detail=pages,
+                    chapters=label,
+                    chapter_title=title,
                     # KOReader's page numbers depend on its layout; the share of the book doesn't.
                     resume_fraction=min(end_page / total, 1.0) if total else None,
                 ),
@@ -487,6 +507,41 @@ def book_sessions(
     rows.sort(key=lambda row: row[0], reverse=True)
     page = [row for _, row in rows[offset : offset + limit]]
     return page, len(rows) > offset + limit
+
+
+def _chapter_at(
+    outline: chapters.Outline, position: str, fraction: float | None
+) -> chapters.Chapter | None:
+    """The chapter of a session end: by its position when it has one, else by its fraction."""
+    if not position and fraction is None:
+        return None
+    if not position:
+        position = chapters.position_at(outline, max(0.0, min(1.0, fraction or 0.0)))
+    index = chapters.spine_index(position)
+    if index is None or index < 0:
+        return None
+    return chapters.chapter_in(outline, index, position)
+
+
+def _chapter_span(
+    outline: chapters.Outline | None,
+    start: tuple[str, float | None],
+    end: tuple[str, float | None],
+) -> tuple[str, str]:
+    """("Ch. 12 → 15", title of the end chapter) for a session, or empty strings when the book
+    has no outline or a position is before the first chapter."""
+    if outline is None:
+        return "", ""
+    first = _chapter_at(outline, *start)
+    last = _chapter_at(outline, *end)
+    if last is None:
+        return "", ""
+    kind = "Ch." if outline.toc else "Sec."
+    if first is None or first.number == last.number:
+        label = f"{kind} {last.number}"
+    else:
+        label = f"{kind} {first.number} → {last.number}"
+    return label, last.title or ""
 
 
 def _percent(fraction: float) -> str:

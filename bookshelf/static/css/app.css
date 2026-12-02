@@ -624,6 +624,10 @@ a.session-body:hover { background: var(--surface-2); }
 .session-main, .session-sub { display: flex; justify-content: space-between; gap: 12px; }
 .session-main { font-size: 14.5px; }
 .session-sub { margin-top: 2px; font-size: 13px; }
+.session-when { white-space: nowrap; }
+/* Title of the chapter the session ended in: fills the gap on wide screens, hidden on phones. */
+.session-chapter { flex: 1; min-width: 0; overflow: hidden; text-align: center; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+@media (max-width: 640px) { .session-chapter { display: none; } }
 .session-more { grid-column: 1 / -1; padding: 14px 0; color: var(--muted); font-size: 13px; text-align: center; }
 
 /* ---------- Dialogs ---------- */

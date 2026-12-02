@@ -251,6 +251,7 @@ def _sessions_page(
         user_id=user.id,
         offset=offset,
         limit=SESSIONS_PAGE_SIZE,
+        outline=chapters.outline_of(storage, book),
     )
     next_offset = offset + SESSIONS_PAGE_SIZE
     return {

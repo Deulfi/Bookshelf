@@ -12,12 +12,13 @@
   <div class="session-body">
   {% endif %}
     <div class="session-main">
-      <span>{{ session.started|date }} · {{ session.started.strftime('%H:%M') }}</span>
+      <span class="session-when">{{ session.started|date }} · {{ session.started.strftime('%H:%M') }}</span>
+      {% if session.chapter_title %}<span class="session-chapter muted" title="{{ session.chapter_title }}">{{ session.chapter_title }}</span>{% endif %}
       <strong>{{ session.seconds|duration }}</strong>
     </div>
     <div class="session-sub muted">
       <span>{{ session.source }}</span>
-      <span>{{ session.detail }}</span>
+      <span>{% if session.chapters %}{{ session.chapters }} · {% endif %}{{ session.detail }}</span>
     </div>
   {% if resume %}</a>{% else %}</div>{% endif %}
   {% if session.id %}

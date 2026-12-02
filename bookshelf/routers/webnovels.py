@@ -7,6 +7,7 @@ lncrawl, so a busy or unreachable server can't hold up the page."""
 
 from __future__ import annotations
 
+import re
 from typing import Annotated
 
 from fastapi import APIRouter, Form, HTTPException, Request
@@ -17,6 +18,12 @@ from ..services import webnovels
 from ..templating import render
 
 router = APIRouter()
+
+
+def _back(next_url: str) -> RedirectResponse:
+    """Back to the book page the button was on (a path under /books/ only), else the tab."""
+    ok = re.fullmatch(r"/books/\d+", next_url) is not None
+    return RedirectResponse(next_url if ok else "/webnovels", status_code=303)
 
 
 def _configured(settings: AppSettings) -> bool:
@@ -89,6 +96,7 @@ def refresh_webnovel(
     user: CurrentUser,
     settings: AppSettings,
     import_id: int,
+    next: Annotated[str, Form()] = "",
 ) -> Response:
     record = webnovels.get_import(db, user, import_id)
     if record is None:
@@ -97,7 +105,7 @@ def refresh_webnovel(
         webnovels.start_refresh(db, settings, user, record)
     except webnovels.WebnovelError as exc:
         return _page(request, db, user, settings, error=str(exc), status_code=422)
-    return RedirectResponse("/webnovels", status_code=303)
+    return _back(next)
 
 
 @router.post("/webnovels/{import_id}/retry")
@@ -107,6 +115,7 @@ def retry_webnovel(
     user: CurrentUser,
     settings: AppSettings,
     import_id: int,
+    next: Annotated[str, Form()] = "",
 ) -> Response:
     record = webnovels.get_import(db, user, import_id)
     if record is None:
@@ -115,16 +124,22 @@ def retry_webnovel(
         webnovels.retry_import(db, settings, user, record)
     except webnovels.WebnovelError as exc:
         return _page(request, db, user, settings, error=str(exc), status_code=422)
-    return RedirectResponse("/webnovels", status_code=303)
+    return _back(next)
 
 
 @router.post("/webnovels/{import_id}/cancel")
-def cancel_webnovel(db: DB, user: CurrentUser, settings: AppSettings, import_id: int) -> Response:
+def cancel_webnovel(
+    db: DB,
+    user: CurrentUser,
+    settings: AppSettings,
+    import_id: int,
+    next: Annotated[str, Form()] = "",
+) -> Response:
     record = webnovels.get_import(db, user, import_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Web novel not found.")
     webnovels.cancel_import(db, settings, user, record)
-    return RedirectResponse("/webnovels", status_code=303)
+    return _back(next)
 
 
 @router.post("/webnovels/{import_id}/delete")

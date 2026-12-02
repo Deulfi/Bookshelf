@@ -149,6 +149,9 @@ class ReadingSession(Base):
     seconds: Mapped[int] = mapped_column(default=0)  # active reading time, not ended - started
     start_fraction: Mapped[float] = mapped_column(default=0.0)
     end_fraction: Mapped[float] = mapped_column(default=0.0)
+    # Where the session started (same format as end_position), for its first chapter; empty
+    # for sessions from Readest and from before this was recorded (the fraction is used then).
+    start_position: Mapped[str] = mapped_column(Text, default="")
     # Where the session ended (XPointer or CFI, as in ReadingProgress), to resume there.
     end_position: Mapped[str] = mapped_column(Text, default="")
 
