@@ -14,8 +14,16 @@
   {% if item.message %}<p class="small no-margin">{{ item.message }}</p>{% endif %}
   {% if item.log %}
   <details class="webnovel-log">
-    <summary class="muted small">Log (times in UTC)</summary>
-    <pre class="small mono">{{ item.log }}</pre>
+    <summary class="muted small">Log</summary>
+    <ul class="webnovel-log-list">
+      {% for kind, stamp, text in item.log|log_entries %}
+      {% if kind == 'ours' %}
+      <li class="log-ours small"><span class="muted mono">{{ stamp }}</span> {{ text }}</li>
+      {% else %}
+      <li class="log-crawler"><span class="log-source muted">Web-novel server</span><pre class="small mono">{{ text }}</pre></li>
+      {% endif %}
+      {% endfor %}
+    </ul>
   </details>
   {% endif %}
   <div class="actions">

@@ -681,3 +681,44 @@ def test_retry_from_the_book_page_returns_to_it(
         f"/webnovels/{rid}/cancel", data={"next": "https://evil.test/"}, follow_redirects=False
     )
     assert resp.headers["location"] == "/webnovels"
+
+
+def test_log_separates_our_lines_from_the_servers_text() -> None:
+    from bookshelf.templating import log_entries
+
+    log = "07:29 Linking.\nscript.evaluate timed out\nsecond line\n2026-12-02 19:12 Trying again."
+    assert log_entries(log) == [
+        ("ours", "07:29", "Linking."),
+        ("crawler", "", "script.evaluate timed out\nsecond line"),
+        ("ours", "2026-12-02 19:12", "Trying again."),
+    ]
+
+
+def test_a_failed_crawl_logs_the_servers_error_apart_and_keeps_its_novel(
+    configured_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failed = Job(
+        id="job-fetch",
+        status=JobStatus.FAILED,
+        progress=100,
+        done=True,
+        error="challenge served with 403\nL9 Managed JavaScript challenge",
+        title="",
+        novel_id="nv9",  # lncrawl had already created the novel
+    )
+    fake = FakeClient(make_epub(), {"job-fetch": failed})
+    _use(monkeypatch, fake)
+    app = configured_client.app
+    with app.state.sessionmaker() as db:
+        user = db.scalar(select(User))
+        rid = webnovels.start_import(db, app.state.settings, user, URL).id
+    record = _advance_to_done(configured_client, rid)
+    assert record.state == "failed" and record.novel_id == "nv9"
+    assert "The web-novel server reported an error." in record.log
+    page = configured_client.get("/webnovels").text
+    assert "Web-novel server</span>" in page and "L9 Managed JavaScript challenge" in page
+    assert "times in UTC" not in page
+
+    # Trying again continues that novel instead of crawling it from the start.
+    configured_client.post(f"/webnovels/{rid}/retry", follow_redirects=False)
+    assert fake.submitted == [("fetch", URL), ("latest", "nv9")]

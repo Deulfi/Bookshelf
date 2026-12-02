@@ -58,6 +58,24 @@ def date(value: datetime) -> str:
     return f"{value:%b} {value.day}, {value.year}"
 
 
+_LOG_STAMP = re.compile(r"^((?:\d{4}-\d\d-\d\d )?\d\d:\d\d) (.*)$")
+
+
+def log_entries(text: str | None) -> list[tuple[str, str, str]]:
+    """A web novel's log as (kind, stamp, text): "ours" for Bookshelf's own lines (they start
+    with a time) and "crawler" for the web-novel server's text, consecutive lines together."""
+    entries: list[tuple[str, str, str]] = []
+    for line in (text or "").splitlines():
+        if match := _LOG_STAMP.match(line):
+            entries.append(("ours", match.group(1), match.group(2)))
+        elif entries and entries[-1][0] == "crawler":
+            kind, stamp, body = entries[-1]
+            entries[-1] = (kind, stamp, f"{body}\n{line}")
+        else:
+            entries.append(("crawler", "", line))
+    return entries
+
+
 def isotime(value: datetime) -> str:
     return value.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -132,6 +150,7 @@ templates = Jinja2Templates(directory=TEMPLATES_DIR)
 templates.env.filters.update(
     filesize=filesize,
     timeago=timeago,
+    log_entries=log_entries,
     date=date,
     isotime=isotime,
     number=number,

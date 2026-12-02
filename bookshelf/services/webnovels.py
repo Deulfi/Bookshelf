@@ -35,7 +35,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from enum import IntEnum
 from pathlib import Path
 from typing import Any
@@ -374,7 +374,8 @@ class WebnovelClient:
 #           so chapters lncrawl already has are not crawled again
 #   update  fetch-latest: missing chapters and a fresh EPUB, then import it
 
-_LOG_LINES = 50
+_LOG_LINES = 60
+_LOG_CHARS = 6000
 LOST_CONTACT_LIMIT = timedelta(hours=24)
 _advancing: set[int] = set()  # ids of imports being advanced right now (this process)
 _advancing_lock = threading.Lock()
@@ -580,7 +581,14 @@ def _advance(
                 db.commit()
                 return record
             if job.status is not JobStatus.SUCCESS:
-                _fail(db, record, job.error or "The crawl did not finish.")
+                # A failed crawl may still have created the novel in lncrawl: remember it, so
+                # "Try again" continues that novel (only the missing chapters) instead of
+                # starting from nothing.
+                record.novel_id = record.novel_id or job.novel_id
+                if job.error:
+                    _fail(db, record, job.error, crawler=True)
+                else:
+                    _fail(db, record, "The crawl did not finish.")
                 return record
             if record.stage == "fetch":
                 _after_fetch(db, record, client, job)
@@ -753,16 +761,26 @@ def _finish(db: Session, record: WebnovelImport, message: str) -> None:
     db.commit()
 
 
-def _fail(db: Session, record: WebnovelImport, message: str) -> None:
+def _fail(db: Session, record: WebnovelImport, message: str, *, crawler: bool = False) -> None:
+    """Mark the import failed. ``crawler`` says ``message`` is the web-novel server's own
+    error text: the log keeps it apart from Bookshelf's lines (see ``_log``)."""
     record.state = "failed"
     record.job_id = None
-    _log(record, message)
+    if crawler:
+        _log(record, "The web-novel server reported an error.", detail=message)
+        record.message = message[:500]
+    else:
+        _log(record, message)
     db.commit()
 
 
-def _log(record: WebnovelImport, message: str) -> None:
+def _log(record: WebnovelImport, message: str, detail: str = "") -> None:
+    """Add a line to the import's log, stamped with the server's local time. ``detail`` is text
+    from the web-novel server: its lines are stored without a stamp, which is how the log
+    display tells them from Bookshelf's own (``templating.log_entries``)."""
     record.message = message[:500]
-    stamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M")
+    stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
     lines = record.log.splitlines() if record.log else []
     lines.append(f"{stamp} {message}")
-    record.log = "\n".join(lines[-_LOG_LINES:])[:4000]
+    lines.extend(line for line in detail.splitlines() if line.strip())
+    record.log = "\n".join(lines[-_LOG_LINES:])[:_LOG_CHARS]

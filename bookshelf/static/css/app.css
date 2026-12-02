@@ -929,3 +929,10 @@ code:not(.copy-value) { padding: 1px 6px; border-radius: 6px; background: var(--
 
 /* Web novels: long source URLs wrap instead of widening the card on phones */
 .webnovel-item a.mono { overflow-wrap: anywhere; }
+.webnovel-list { display: grid; gap: 16px; }
+.webnovel-item { min-width: 0; overflow-wrap: anywhere; }
+.webnovel-log-list { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+/* Bookshelf's own lines are plain; text from the web-novel server is quoted in a box */
+.log-crawler { margin-left: 12px; padding: 8px 10px; border-left: 3px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.log-source { display: block; margin-bottom: 4px; font-size: 12px; }
+.log-crawler pre { margin: 0; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
