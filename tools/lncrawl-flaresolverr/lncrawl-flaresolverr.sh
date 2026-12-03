@@ -3,7 +3,8 @@
 #
 # For lncrawl running as an OCI-image container on Proxmox VE. Run it on the Proxmox host.
 # An image update replaces the container's root filesystem, so the patch is installed from
-# outside and put back after updates by a hookscript. See README.md next to this file.
+# outside and put back after updates by a hookscript. Details: the Bookshelf wiki page
+# https://github.com/Deulfi/Bookshelf/wiki/lncrawl-and-FlareSolverr
 #
 # Usage:
 #   lncrawl-flaresolverr.sh install  --vmid ID --url URL [--impersonate auto|chrome|firefox]
@@ -615,5 +616,5 @@ case $CMD in
     hook-on) cmd_hook_on ;;
     hook-off) cmd_hook_off ;;
     auto) cmd_auto ;;
-    *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+    *) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

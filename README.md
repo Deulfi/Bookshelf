@@ -226,8 +226,8 @@ two status lines: small always-on text such as the clock and page numbers, which
 in full screen) and tap-area patterns for page mode. Everything around the book — bars, themes, fonts and controls — is JSON in
 three layers (built-in defaults, server-wide files and a per-user file), and bar elements can be
 added as plugins. The full guide is in the
-[wiki](https://github.com/Deulfi/Bookshelf/wiki/Web-reader); finer knobs are in
-[docs/tuning.md](docs/tuning.md).
+[wiki](https://github.com/Deulfi/Bookshelf/wiki/Web-reader); finer knobs are on the wiki's
+[Tuning](https://github.com/Deulfi/Bookshelf/wiki/Tuning) page.
 
 ## Development
 
@@ -242,8 +242,8 @@ BOOKSHELF_DATA_DIR=./data-dev .venv/bin/python -m bookshelf serve --port 8765 --
 .venv/bin/ruff check . && .venv/bin/ruff format .
 ```
 
-See [CLAUDE.md](CLAUDE.md) for the architecture and contribution conventions, and
-[docs/tuning.md](docs/tuning.md) for tuning knobs. To regenerate the screenshots in
+See [CLAUDE.md](CLAUDE.md) for the architecture and contribution conventions, and the wiki's
+[Tuning](https://github.com/Deulfi/Bookshelf/wiki/Tuning) page for tuning knobs. To regenerate the screenshots in
 `docs/screenshots/`, see `scripts/screenshots.py`.
 
 ## Tech stack
