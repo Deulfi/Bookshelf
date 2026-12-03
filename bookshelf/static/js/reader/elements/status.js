@@ -45,14 +45,20 @@ export const clock = {
 export const battery = {
     id: 'battery',
     label: 'Battery',
-    description: 'Battery level (left out where the browser does not tell it, e.g. Firefox and Safari)',
+    description: 'Battery level (left out where the browser does not tell it: Firefox, Safari, Brave)',
     options: [{ key: 'format', type: 'text', label: 'Text', default: '{level}%' }],
     create(ctx, o) {
         if (typeof navigator.getBattery !== 'function') return null
         const el = ctx.ui.text('rb-counter rb-battery')
+        el.hidden = true
         let info = null
         const show = () => {
             if (!info) return
+            // Browsers that hide the battery (Brave, against fingerprinting) answer like a
+            // computer without one: full, charging, charged now. That never changes, so the
+            // element stays hidden. A real phone that is full on its charger looks the same
+            // until it is unplugged; the chargingchange event then shows it.
+            el.hidden = info.level === 1 && info.charging && info.chargingTime === 0
             el.textContent = ctx.ui.fill(o.format, { level: Math.round(info.level * 100) })
                 + (info.charging ? ' ⚡' : '')
             el.title = info.charging ? 'Charging' : 'Battery'

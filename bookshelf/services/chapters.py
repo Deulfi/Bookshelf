@@ -41,6 +41,15 @@ _INLINE = frozenset(
 _XML_ENTITIES = frozenset({"amp", "lt", "gt", "quot", "apos"})
 _ENTITY = re.compile(r"&([A-Za-z][A-Za-z0-9]*);")
 _PATH_SEGMENT = re.compile(r"^([^[\].()]+)(?:\[(\d+)\])?(?:\.\d+)?$")
+# Table-of-contents titles of front matter: leading entries named like this are not counted as
+# chapters. Keep in step with FRONT_MATTER in static/js/reader/elements/progress.js.
+FRONT_MATTER = re.compile(
+    r"^(?:cover|(?:half[- ]|full[- ])?title(?: page)?|copyright|table of contents|contents"
+    r"|dedication|epigraph|acknowledge?ments?|about (?:the|this) (?:author|book)|also by|praise"
+    r"|newsletter|maps?|characters|dramatis personae|front matter|colophon|credits"
+    r"|information)\b",  # lncrawl's web novels open with an "Information" page
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -58,8 +67,17 @@ class Outline:
     source: tuple[str, int, int] | None = field(default=None, compare=False)
 
     @property
+    def front_matter(self) -> int:
+        """Leading TOC entries that are front matter by title (cover, contents, copyright…).
+        Chapter numbers start after them; at least one entry always stays a chapter."""
+        skip = 0
+        while skip < len(self.toc) - 1 and FRONT_MATTER.match(self.toc[skip][1].strip()):
+            skip += 1
+        return skip
+
+    @property
     def chapter_total(self) -> int:
-        return len(self.toc) if self.toc else self.spine_length
+        return len(self.toc) - self.front_matter if self.toc else self.spine_length
 
     def fraction_at(self, index: int, share: float = 0.0) -> float:
         """Share of the book before spine item ``index`` (plus ``share`` of that item)."""
@@ -89,7 +107,7 @@ class Outline:
         return min(1.0, max(0.0, (fraction * total - before) / self.spine_sizes[index]))
 
     def anchor(self, number: int) -> str | None:
-        """The ``#fragment`` of TOC entry ``number`` (1-based), if any."""
+        """The ``#fragment`` of TOC entry ``number`` (1-based, front matter included), if any."""
         return self.anchors[number - 1] if len(self.anchors) >= number else None
 
     def section(self, index: int) -> Section | None:
@@ -199,7 +217,7 @@ def xpointer(index: int, path: str = "") -> str:
 def chapter_start(outline: Outline, number: int) -> int:
     """Spine item where chapter ``number`` (1-based, as counted by ``chapter_in``) starts."""
     if outline.toc:
-        return outline.toc[number - 1][0]
+        return outline.toc[number - 1 + outline.front_matter][0]
     return number - 1
 
 
@@ -207,7 +225,7 @@ def chapter_position(outline: Outline, number: int) -> tuple[str, float]:
     """XPointer and book fraction of the start of chapter ``number`` (1-based). Chapters that
     start at an anchor inside a file start at that anchor's block."""
     index = chapter_start(outline, number)
-    anchor = outline.anchor(number) if outline.toc else None
+    anchor = outline.anchor(number + outline.front_matter) if outline.toc else None
     section = outline.section(index) if anchor else None
     order = section.ids.get(anchor) if section and anchor else None
     if order is None or order == 0:
@@ -264,9 +282,10 @@ def chapter_in(outline: Outline, index: int, progress: str | None = None) -> Cha
             break
     if here is not None and first_in_file and number < first_in_file:
         number = number or first_in_file  # before the file's first anchor: previous chapter
-    if number == 0:
-        return None  # before the first chapter (cover, title page)
-    return Chapter(number, len(outline.toc), outline.toc[number - 1][1])
+    skip = outline.front_matter
+    if number <= skip:
+        return None  # before the first chapter (cover, title page, contents)
+    return Chapter(number - skip, len(outline.toc) - skip, outline.toc[number - 1][1])
 
 
 def _order_in(outline: Outline, index: int, progress: str | None) -> int | None:

@@ -182,3 +182,87 @@ export const fullscreen = {
         return { el, destroy: () => document.removeEventListener('fullscreenchange', sync) }
     },
 }
+
+// Pins the screen to the orientation it has now (per browser, kept for the next visit). Browsers
+// only lock the orientation in full screen (or in the installed app), and they drop the lock when
+// full screen ends, so the pin is applied again each time the reader enters full screen.
+const ORIENTATION_KEY = 'bookshelf-reader-orientation'
+const canLockOrientation = () =>
+    typeof screen.orientation?.lock === 'function' && matchMedia('(pointer: coarse)').matches
+const appFullScreen = () => ['fullscreen', 'standalone']
+    .some(mode => matchMedia(`(display-mode: ${mode})`).matches)
+
+function pinnedOrientation() {
+    try {
+        const value = localStorage.getItem(ORIENTATION_KEY)
+        return value === 'portrait' || value === 'landscape' ? value : null
+    } catch {
+        return null
+    }
+}
+
+function setPinnedOrientation(value) {
+    try {
+        if (value) localStorage.setItem(ORIENTATION_KEY, value)
+        else localStorage.removeItem(ORIENTATION_KEY)
+    } catch { /* private mode: the pin lasts until the page closes */ }
+}
+
+export const orientationLock = {
+    id: 'orientation-lock',
+    label: 'Rotation lock',
+    description: 'Keeps the screen in portrait or landscape, as it is when tapped; tap again to '
+        + 'let it turn (phones and tablets; needs full screen, which it turns on)',
+    icon: 'rotate',
+    options: [showLabel],
+    create(ctx, o) {
+        // iOS Safari and desktop browsers can't lock the orientation.
+        if (!canLockOrientation()) return null
+        let pinned = pinnedOrientation()
+        const el = ctx.ui.button(ctx, {
+            icon: 'rotate', label: 'Lock rotation', showLabel: o.showLabel, onClick: () => toggle(),
+        })
+        const labelEl = el.querySelector('.rb-btn-label')
+        let iconEl = el.querySelector('svg')
+        const sync = (failed = false) => {
+            const text = failed ? 'Rotation can’t be locked here'
+                : pinned ? `Rotation locked to ${pinned} (tap to unlock)` : 'Lock rotation'
+            el.title = text
+            el.setAttribute('aria-label', text)
+            el.setAttribute('aria-pressed', String(Boolean(pinned)))
+            if (labelEl) labelEl.textContent = pinned ? `Locked: ${pinned}` : 'Lock rotation'
+            const next = ctx.icon(pinned ? 'lock' : 'rotate')
+            iconEl.replaceWith(next)
+            iconEl = next
+        }
+        const apply = () => pinned
+            ? screen.orientation.lock(pinned).then(() => true, () => false)
+            : Promise.resolve(true)
+        async function toggle() {
+            if (pinned) {
+                pinned = null
+                setPinnedOrientation(null)
+                try { screen.orientation.unlock() } catch { /* not locked */ }
+                sync()
+                return
+            }
+            pinned = screen.orientation.type.startsWith('landscape') ? 'landscape' : 'portrait'
+            // The tap is the user gesture that full screen needs.
+            if (!document.fullscreenElement && !appFullScreen() && document.fullscreenEnabled)
+                await document.documentElement.requestFullscreen().catch(() => {})
+            if (await apply()) {
+                setPinnedOrientation(pinned)
+                sync()
+            } else {
+                pinned = null
+                sync(true)
+            }
+        }
+        // Full screen entered some other way (immersive reading, the Full screen button): pin again.
+        const onFullscreen = () => { if (document.fullscreenElement) apply() }
+        document.addEventListener('fullscreenchange', onFullscreen)
+        if (pinned && (document.fullscreenElement || appFullScreen())) apply()
+        sync()
+        return { el, destroy: () => document.removeEventListener('fullscreenchange', onFullscreen) }
+    },
+}

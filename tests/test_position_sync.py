@@ -43,6 +43,22 @@ def test_chapter_in_outline() -> None:
     assert chapters.chapter_in(Outline(3, ()), 1) == chapters.Chapter(2, 3, None, "Section")
 
 
+def test_front_matter_is_not_counted() -> None:
+    outline = Outline(
+        5, ((0, "Cover"), (1, "Table of Contents"), (2, "Prologue"), (3, "One"), (4, "Maps"))
+    )
+    assert outline.front_matter == 2
+    assert outline.chapter_total == 3
+    assert chapters.chapter_in(outline, 0) is None
+    assert chapters.chapter_in(outline, 1) is None  # the contents page
+    assert chapters.chapter_in(outline, 2) == chapters.Chapter(1, 3, "Prologue")
+    assert chapters.chapter_in(outline, 4) == chapters.Chapter(3, 3, "Maps")  # not leading
+    assert chapters.chapter_start(outline, 1) == 2
+    assert chapters.chapter_position(outline, 2)[0] == "/body/DocFragment[4]/body"
+    # A book of nothing but front matter keeps its last entry as a chapter.
+    assert Outline(2, ((0, "Cover"), (1, "Contents"))).chapter_total == 1
+
+
 def test_web_reader_sends_xpointer_and_device(admin_client: TestClient) -> None:
     book = upload(admin_client, "c.epub", make_chapter_epub(chapters=5)).json()
     xpointer = "/body/DocFragment[2]/body/p[10]"

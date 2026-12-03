@@ -18,7 +18,7 @@
 import { ui } from './ui.js'
 import {
     spacer, space, exit, title, chapterTitle, toc, settings, barEditor, search, themeToggle,
-    fullscreen,
+    fullscreen, orientationLock,
 } from './basic.js'
 import { prevChapter, nextChapter, prevPage, nextPage } from './navigation.js'
 import { goBack, goForward } from './history.js'
@@ -52,7 +52,7 @@ export function register(definition, source = 'built-in') {
 
 for (const element of [
     spacer, space, exit, title, chapterTitle, toc, settings, barEditor, search, themeToggle,
-    fullscreen, prevChapter, nextChapter, prevPage, nextPage,
+    fullscreen, orientationLock, prevChapter, nextChapter, prevPage, nextPage,
     goBack, goForward,
     progressBar, progressPopover, progressText, chapterProgress, chapterCounter, pageCounter,
     clock, battery,

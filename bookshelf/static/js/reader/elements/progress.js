@@ -165,7 +165,8 @@ export const chapterProgress = {
     },
 }
 
-const FRONT_MATTER = /^(?:cover|(?:half[- ]|full[- ])?title(?: page)?|copyright|table of contents|contents|dedication|epigraph|acknowledge?ments?|about (?:the|this) (?:author|book)|also by|praise|newsletter|maps?|characters|dramatis personae|front matter|colophon|credits)\b/i
+// Keep in step with FRONT_MATTER in services/chapters.py (the book page always skips it).
+const FRONT_MATTER = /^(?:cover|(?:half[- ]|full[- ])?title(?: page)?|copyright|table of contents|contents|dedication|epigraph|acknowledge?ments?|about (?:the|this) (?:author|book)|also by|praise|newsletter|maps?|characters|dramatis personae|front matter|colophon|credits|information)\b/i
 
 // "Chapter 812 / 2431". Counts table-of-contents entries when the book has them (web novels
 // usually do), otherwise the sections of the book file.
@@ -182,7 +183,7 @@ export const chapterCounter = {
             ],
         },
         {
-            key: 'skipFront', type: 'toggle', default: false,
+            key: 'skipFront', type: 'toggle', default: true,
             label: 'Skip front matter (cover, contents, copyright… before chapter 1)',
         },
         { key: 'format', type: 'text', label: 'Text', default: 'Chapter {current} / {total}' },
@@ -199,8 +200,7 @@ export const chapterCounter = {
         walk(ctx.engine.toc)
         const byHref = new Map(flat.map((item, i) => [item.href, i]))
         const useToc = o.source !== 'section' && flat.length > 0
-        // Leading entries that are front matter by name are not counted (the book page's
-        // "Chapter x of y" still counts every entry).
+        // Leading entries that are front matter by name are not counted, as on the book page.
         let skip = 0
         if (useToc && o.skipFront) {
             while (skip < flat.length - 1 && FRONT_MATTER.test((flat[skip].label ?? '').trim())) skip++
