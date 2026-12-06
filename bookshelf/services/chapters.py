@@ -288,17 +288,27 @@ def chapter_in(outline: Outline, index: int, progress: str | None = None) -> Cha
     return Chapter(number - skip, len(outline.toc) - skip, outline.toc[number - 1][1])
 
 
+def chapter_at_fraction(outline: Outline, fraction: float) -> Chapter | None:
+    """The chapter at ``fraction`` of the book. Only reads the chapter's file when the table of
+    contents has entries pointing inside it."""
+    index = outline.index_at(fraction)
+    if _has_anchors(outline, index):
+        return chapter_in(outline, index, position_at(outline, fraction))
+    return chapter_in(outline, index)
+
+
+def _has_anchors(outline: Outline, index: int) -> bool:
+    return any(
+        spine == index and outline.anchor(n) for n, (spine, _) in enumerate(outline.toc, start=1)
+    )
+
+
 def _order_in(outline: Outline, index: int, progress: str | None) -> int | None:
     """Block order of an XPointer position inside spine item ``index``, when that file holds
     anchored TOC entries (otherwise None: the file's first entry is good enough)."""
     if not progress or not progress.startswith("/body/DocFragment["):
         return None
-    anchored = [
-        n
-        for n, (spine, _) in enumerate(outline.toc, start=1)
-        if spine == index and outline.anchor(n)
-    ]
-    if not anchored:
+    if not _has_anchors(outline, index):
         return None
     section = outline.section(index)
     if section is None:
@@ -314,7 +324,7 @@ def _anchor_order(outline: Outline, index: int, number: int) -> int:
     return (section.ids.get(anchor, 0) if section and anchor else 0) or 0
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=8)  # a web novel's can take half a megabyte
 def _outline(path: str, _mtime_ns: int, _size: int) -> Outline:
     """Parsed once per file version; web novels can have thousands of TOC entries."""
     with zipfile.ZipFile(path) as archive:
@@ -365,7 +375,7 @@ def _outline(path: str, _mtime_ns: int, _size: int) -> Outline:
     )
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=32)
 def _section(path: str, _mtime_ns: int, _size: int, href: str) -> Section:
     """Block elements of one spine file, parsed once per file version."""
     with zipfile.ZipFile(path) as archive:

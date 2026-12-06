@@ -41,7 +41,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -174,6 +173,8 @@ class WebnovelClient:
         timeout: float = 60.0,
         max_download_bytes: int | None = None,
     ) -> None:
+        import httpx  # imported on first use: it takes about 2 MB of memory
+
         self._max_download_bytes = max_download_bytes
         self._username = username
         self._password = password
@@ -211,6 +212,8 @@ class WebnovelClient:
     # -- low level ----------------------------------------------------------------------------
 
     def _json(self, method: str, path: str, payload: dict[str, Any] | None = None) -> Any:
+        import httpx
+
         try:
             resp = self._http.request(method, path, json=payload)
             resp.raise_for_status()
@@ -296,6 +299,8 @@ class WebnovelClient:
 
     def _login_token(self) -> str:
         """A short-lived login token for the one endpoint (``/static``) that needs it."""
+        import httpx
+
         try:
             resp = self._http.post(
                 "/api/auth/login", json={"email": self._username, "password": self._password}
@@ -314,6 +319,8 @@ class WebnovelClient:
     def download_epub(self, artifact: Artifact, dest: Path) -> Path:
         """Stream the EPUB to ``dest``. The /static guard reads the token from the query
         string (the Authorization header is ignored there), so a login token is passed."""
+        import httpx
+
         dest.parent.mkdir(parents=True, exist_ok=True)
         # The path comes from the server's reply and goes next to a login token: only a plain
         # relative path is followed, and never a redirect (which would carry the token along).

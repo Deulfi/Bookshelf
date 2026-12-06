@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import getpass
 import os
 import sys
@@ -19,6 +20,39 @@ def _password(args: argparse.Namespace) -> str:
     if password != getpass.getpass("Repeat password: "):
         sys.exit("Passwords don't match.")
     return password
+
+
+def _serve(host: str, port: int, reload: bool) -> None:
+    import asyncio
+
+    import uvicorn
+
+    class QuietServer(uvicorn.Server):
+        """uvicorn wakes up ten times a second to look for a shutdown, which is most of what an
+        idle Bookshelf costs. Once a second is enough; ``on_tick`` counts in tenths."""
+
+        async def main_loop(self) -> None:
+            counter = 0
+            while not await self.on_tick(counter):
+                counter = (counter + 10) % 864000
+                await asyncio.sleep(1)
+
+    options = {
+        "factory": True,
+        "host": host,
+        "port": port,
+        "proxy_headers": False,  # create_server handles them (it keeps the peer address)
+        "server_header": False,
+    }
+    app = "bookshelf.main:create_server"
+    if reload:
+        uvicorn.run(app, reload=True, **options)
+        return
+    server = QuietServer(uvicorn.Config(app, **options))
+    with contextlib.suppress(KeyboardInterrupt):
+        server.run()
+    if not server.started:
+        sys.exit(3)  # like uvicorn.run
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -42,16 +76,10 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     if args.command in (None, "serve"):
-        import uvicorn
-
-        uvicorn.run(
-            "bookshelf.main:create_server",
-            factory=True,
-            host=getattr(args, "host", "0.0.0.0"),
-            port=getattr(args, "port", 8080),
-            reload=getattr(args, "reload", False),
-            proxy_headers=False,  # create_server handles them (it keeps the peer address)
-            server_header=False,
+        _serve(
+            getattr(args, "host", "0.0.0.0"),
+            getattr(args, "port", 8080),
+            getattr(args, "reload", False),
         )
         return
 

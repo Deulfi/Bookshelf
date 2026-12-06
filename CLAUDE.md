@@ -33,6 +33,9 @@ bookshelf/
                      files/, tmp/, reader/); library_root(user_id) is where a user's books live
   formats.py         supported extensions -> MIME types
   security.py        password hashing (bcrypt over md5), token helpers
+  throttle.py        slows down repeated wrong passwords (in memory, per address and username)
+  bodylimit.py       caps request bodies (4 MB, uploads more): FastAPI reads them before the login
+                     check, so an endpoint can't do it
   templating.py      Jinja env, filters, globals, render() helper; UI label dicts
   icons.py           inline SVG icon set used via {{ icon("name") }}
   routers/           thin HTTP layer: auth, library, reader, stats, account, admin, kosync,
@@ -73,6 +76,9 @@ scripts/dev_seed.py  demo data for local development
   Python: search, filter, sort and paginate in SQL (see `library.find_books`, which pages with
   `LIMIT`/`OFFSET` and feeds infinite scrolling in `partials/book_page.html`). Use the SQLite
   function `casefold()` (registered in `db.py`) for Unicode-aware search and sorting.
+- **Idle memory.** Libraries only some requests need (Alembic, pypdf, httpx) are imported where
+  they are used, not at the top of a module (`tests/test_efficiency.py` checks). Keep `lru_cache`s
+  of parsed book data small.
 - **Datetimes.** Stored as naive UTC (`db.utcnow()`). KOReader timestamps are unix seconds (int).
 - **Schema changes.** Edit `models.py`, then run `alembic revision --autogenerate`, review the
   generated file in `migrations/versions/`, and commit it. Never edit an existing migration.

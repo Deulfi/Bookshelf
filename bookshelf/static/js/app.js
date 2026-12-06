@@ -364,7 +364,7 @@
           finishRow(row, "skipped", "Already in library");
         } else {
           stats.failed += 1;
-          finishRow(row, "error", data.error || `Failed (${xhr.status})`);
+          finishRow(row, "error", data.error || data.detail || `Failed (${xhr.status})`);
         }
         resolve();
       });

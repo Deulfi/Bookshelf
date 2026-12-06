@@ -454,70 +454,74 @@ def book_sessions(
     """Reading sessions of one book from the web reader and KOReader, newest first, and
     whether there are more after this page. With the book's ``outline``, rows say which chapters
     they started and ended in."""
-    rows: list[tuple[int, SessionRow]] = []
-    for session in db.scalars(
+    web = db.scalars(
         select(ReadingSession)
         .where(ReadingSession.user_id == user_id, ReadingSession.document == md5)
         .order_by(ReadingSession.ended_at.desc())
         .limit(SESSIONS_PER_SOURCE)
-    ):
-        detail = f"{_percent(session.start_fraction)} → {_percent(session.end_fraction)}"
-        label, title = _chapter_span(
-            outline,
-            (session.start_position, session.start_fraction),
-            (session.end_position, session.end_fraction),
-        )
-        rows.append(
-            (
-                session.started_at,
-                SessionRow(
-                    started=datetime.fromtimestamp(session.started_at, tz),
-                    seconds=session.seconds,
-                    source=session.device or "Web reader",
-                    detail=detail,
-                    chapters=label,
-                    chapter_title=title,
-                    resume_position=session.end_position,
-                    resume_fraction=session.end_fraction,
-                    id=session.id,
-                ),
-            )
-        )
-    for started, seconds, first, last, end_page, total in _koreader_sessions(path, md5):
-        pages = f"page {first}" if first == last else f"pages {first}–{last}"
-        if total:
-            pages += f" of {total}"
-        fraction_first = min(first / total, 1.0) if total else None
-        fraction_last = min(end_page / total, 1.0) if total else None
-        label, title = _chapter_span(outline, ("", fraction_first), ("", fraction_last))
-        rows.append(
-            (
-                started,
-                SessionRow(
-                    started=datetime.fromtimestamp(started, tz),
-                    seconds=seconds,
-                    source="KOReader",
-                    detail=pages,
-                    chapters=label,
-                    chapter_title=title,
-                    # KOReader's page numbers depend on its layout; the share of the book doesn't.
-                    resume_fraction=min(end_page / total, 1.0) if total else None,
-                ),
-            )
-        )
-    rows.sort(key=lambda row: row[0], reverse=True)
-    page = [row for _, row in rows[offset : offset + limit]]
-    return page, len(rows) > offset + limit
+    )
+    found: list[tuple[int, ReadingSession | tuple[int, ...]]] = [(s.started_at, s) for s in web]
+    found += [(sitting[0], sitting) for sitting in _koreader_sessions(path, md5)]
+    found.sort(key=lambda item: item[0], reverse=True)
+    # Only this page's rows: finding a row's chapters can mean reading them from the book.
+    page = [
+        _web_row(session, tz, outline)
+        if isinstance(session, ReadingSession)
+        else _koreader_row(session, tz, outline)
+        for _, session in found[offset : offset + limit]
+    ]
+    return page, len(found) > offset + limit
+
+
+def _web_row(session: ReadingSession, tz: ZoneInfo, outline: chapters.Outline | None) -> SessionRow:
+    label, title = _chapter_span(
+        outline,
+        (session.start_position, session.start_fraction),
+        (session.end_position, session.end_fraction),
+    )
+    return SessionRow(
+        started=datetime.fromtimestamp(session.started_at, tz),
+        seconds=session.seconds,
+        source=session.device or "Web reader",
+        detail=f"{_percent(session.start_fraction)} → {_percent(session.end_fraction)}",
+        chapters=label,
+        chapter_title=title,
+        resume_position=session.end_position,
+        resume_fraction=session.end_fraction,
+        id=session.id,
+    )
+
+
+def _koreader_row(
+    sitting: tuple[int, ...], tz: ZoneInfo, outline: chapters.Outline | None
+) -> SessionRow:
+    started, seconds, first, last, end_page, total = sitting
+    pages = f"page {first}" if first == last else f"pages {first}–{last}"
+    if total:
+        pages += f" of {total}"
+    # KOReader's page numbers depend on its layout; the share of the book doesn't.
+    fraction_first = min(first / total, 1.0) if total else None
+    fraction_last = min(end_page / total, 1.0) if total else None
+    label, title = _chapter_span(outline, ("", fraction_first), ("", fraction_last))
+    return SessionRow(
+        started=datetime.fromtimestamp(started, tz),
+        seconds=seconds,
+        source="KOReader",
+        detail=pages,
+        chapters=label,
+        chapter_title=title,
+        resume_fraction=fraction_last,
+    )
 
 
 def _chapter_at(
     outline: chapters.Outline, position: str, fraction: float | None
 ) -> chapters.Chapter | None:
     """The chapter of a session end: by its position when it has one, else by its fraction."""
-    if not position and fraction is None:
-        return None
     if not position:
-        position = chapters.position_at(outline, max(0.0, min(1.0, fraction or 0.0)))
+        if fraction is None:
+            return None
+        return chapters.chapter_at_fraction(outline, max(0.0, min(1.0, fraction)))
     index = chapters.spine_index(position)
     if index is None or index < 0:
         return None
@@ -688,7 +692,7 @@ def _load_koreader(
     return tuple(days.items()), pages_read, books
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=8)  # up to SESSIONS_PER_SOURCE rows each
 def _load_koreader_sessions(
     path: str, _mtime_ns: int, _size: int, md5: str
 ) -> tuple[tuple[int, ...], ...]:

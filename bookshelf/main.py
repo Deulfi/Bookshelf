@@ -15,6 +15,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import __version__
+from .bodylimit import BodyLimit
 from .config import Settings
 from .db import init_database
 from .deps import PEER_KEY, LoginRequired
@@ -98,7 +99,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     storage = Storage(settings.data_dir, settings.ingest_dir, settings.scan_ignore)
     storage.ensure_dirs()
 
-    app = FastAPI(title="Bookshelf", version=__version__, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Bookshelf", version=__version__, openapi_url=None)  # no API docs either
     app.state.settings = settings
     app.state.storage = storage
     app.state.throttle = LoginThrottle()
@@ -144,6 +145,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(LoginRequired, _login_required_handler)
     app.add_exception_handler(StarletteHTTPException, _http_error_handler)
     app.add_exception_handler(RequestValidationError, _validation_error_handler)
+
+    # Added first, so innermost: the middleware below would hide its 413 from FastAPI.
+    app.add_middleware(BodyLimit, max_upload_bytes=settings.max_upload_bytes)
 
     if settings.auth != "password":
         # Without a login cookie (SameSite=Lax), nothing else stops another website from
