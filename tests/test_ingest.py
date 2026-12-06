@@ -139,7 +139,8 @@ def test_renamed_file_is_relinked_instead_of_left_broken(env):
 def test_metadata_move_never_overwrites_another_book(env):
     db, storage, user, ingest = env
     a = _drop(ingest, "X/Same/Same.epub", make_epub(title="Same", author="X", series=None))
-    b = _drop(ingest, "Y/B.epub", make_epub(title="Other", author="Y", series=None))
+    # The file keeps its name (the default pattern), so "Y/Same.epub" would land on "X/Same/Same.epub".
+    b = _drop(ingest, "Y/Same.epub", make_epub(title="Other", author="Y", series=None))
     book_a = library_service.import_from_disk(db, storage, user, a)
     book_b = library_service.import_from_disk(db, storage, user, b)
     library_service.update_metadata(db, storage, book_b, title="Same", author="X")

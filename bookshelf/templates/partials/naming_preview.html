@@ -1,0 +1,27 @@
+{# The file naming preview: the example book's folders and file, then the paths it would get
+   with its series, number or author missing. Swapped in by htmx while the pattern is typed. #}
+{%- set folder_svg -%}
+<svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+{%- endset -%}
+{%- set file_svg -%}
+<svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
+{%- endset -%}
+{% if preview.error %}
+<p class="alert alert-error no-margin">{{ preview.error }}</p>
+{% else %}
+<div class="naming-preview">
+  <ul class="naming-tree">
+    {% for folder in preview.folders %}
+    <li style="--depth: {{ loop.index0 }}">{{ folder_svg|safe }}<span>{{ folder }}</span></li>
+    {% endfor %}
+    <li class="naming-file" style="--depth: {{ preview.folders|length }}">{{ file_svg|safe }}<span>{{ preview.name }}<span class="naming-ext">.{{ preview.ext }}</span></span></li>
+  </ul>
+  {% if preview.missing %}
+  <dl class="naming-missing">
+    {% for label, path in preview.missing %}
+    <div><dt>{{ label }}</dt><dd class="mono">{{ path }}</dd></div>
+    {% endfor %}
+  </dl>
+  {% endif %}
+</div>
+{% endif %}

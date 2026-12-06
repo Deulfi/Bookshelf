@@ -136,7 +136,7 @@ def test_replace_with_another_format_renames_the_file(admin_client: TestClient) 
     assert new.file_path == old.file_path.removesuffix(".epub") + ".fb2"
     assert storage.find_book_file(new).read_bytes() == fb2
     assert not old_path.exists()
-    assert [p.name for p in old_path.parent.iterdir()] == ["Novel.fb2"]  # no staging leftovers
+    assert [p.name for p in old_path.parent.iterdir()] == ["novel.fb2"]  # no staging leftovers
 
 
 def test_scan_picks_up_a_file_replaced_in_the_library_folder(admin_client: TestClient) -> None:

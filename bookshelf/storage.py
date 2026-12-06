@@ -6,12 +6,14 @@
 <data_dir>/files/<user_id>/     WebDAV files (e.g. KOReader statistics)
 <data_dir>/reader/              optional web reader overrides (*.json) and fonts/
 
-Books are stored like Audiobookshelf expects them, one folder per book, below the user's
-library root:
+By default books are stored like Audiobookshelf expects them, one folder per book, below the
+user's library root (an administrator can change this with a pattern, see services/naming.py):
 
-    <Author>/<Series>/Vol <n> - <Title>/<Title>.<ext>   (in a series; "<Title>" without a number)
-    <Author>/<Title>/<Title>.<ext>                       (no series)
-    <Title>/<Title>.<ext>                                (no author)
+    <Author>/<Series>/Vol <n> - <Title>/<file>   (in a series; "<Title>" without a number)
+    <Author>/<Title>/<file>                       (no series)
+    <Title>/<file>                                (no author)
+
+<file> is the name the book was uploaded with (the title if that name is unusable).
 
 The library root is books/<user_id>/ by default, or the shared ingest_dir (e.g. a NAS share)
 when it is set. Files already in a library root are registered in place by a scan, whatever
@@ -38,6 +40,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .models import Book
+from .services import naming
 
 
 class BookFile(Protocol):
@@ -51,8 +54,6 @@ class BookFile(Protocol):
     def file_path(self) -> str: ...
 
 
-# Characters that cannot appear in a Windows file or directory name.
-_INVALID_SEGMENT_CHARS = re.compile(r"[\\/:*?\"<>|\x00-\x1f]")
 # Usernames as allowed by services/users.py; safe to use as a file name.
 _SAFE_FILE_NAME = re.compile(r"^[a-z0-9][a-z0-9._@-]{0,63}$")
 
@@ -72,6 +73,8 @@ class Storage:
         self.scan_ignore = tuple(p.casefold() for p in scan_ignore if p)
         # Set on the settings page (``LibraryScanner.set_ignore``), on top of the environment's.
         self.extra_ignore: tuple[str, ...] = ()
+        # Set on the settings page (``LibraryScanner.set_naming_pattern``).
+        self.naming_pattern = naming.DEFAULT_PATTERN
 
     def _ignored_name(self, name: str) -> bool:
         folded = name.casefold()
@@ -119,14 +122,6 @@ class Storage:
             return self.ingest_dir
         return self.books_dir / str(user_id)
 
-    @staticmethod
-    def _clean_segment(value: str | None, limit: int = 100) -> str:
-        value = _INVALID_SEGMENT_CHARS.sub(" ", value or "")
-        value = " ".join(value.split())[:limit]
-        # Windows/SMB shares reject names ending in a dot or space; "." and ".." must never
-        # survive, or an author called ".." would escape the library folder.
-        return value.strip(" .")
-
     def schema_relative_path(
         self,
         author: str | None,
@@ -134,21 +129,37 @@ class Storage:
         title: str | None,
         fmt: str,
         series_index: float | None = None,
+        *,
+        language: str | None = None,
+        publisher: str | None = None,
+        original_filename: str | None = None,
     ) -> str:
-        """Where a book belongs: its own folder, below its author and series (Audiobookshelf's
-        directory structure, which also reads the volume number from "Vol 2 - Title")."""
-        name = self._clean_segment(title) or "book"
-        series_name = self._clean_segment(series)
-        # A series named exactly like the book, with no volume number, is just a redundant folder
-        # level (Author/Title/Title/Title.ext); treat it as no series at all.
-        if series_name == name and series_index is None:
-            series_name = ""
-        folder = name
-        if series_name and series_index is not None:
-            number = int(series_index) if float(series_index).is_integer() else series_index
-            folder = self._clean_segment(f"Vol {number} - {name}", limit=110)
-        segments = [s for s in (self._clean_segment(author), series_name) if s]
-        return "/".join([*segments, folder, f"{name}.{fmt}"])
+        """Where a book belongs, following the file naming pattern (``naming_pattern``). The
+        default is Audiobookshelf's directory structure, which also reads the volume number
+        from "Vol 2 - Title"."""
+        fields = naming.BookFields(
+            title=title,
+            author=author,
+            series=series,
+            series_index=series_index,
+            language=language,
+            publisher=publisher,
+            original_filename=original_filename,
+        )
+        return naming.render(self.naming_pattern, fields, fmt)
+
+    def book_relative_path(self, book: Book) -> str:
+        """``schema_relative_path`` for a book in the database."""
+        return self.schema_relative_path(
+            book.author,
+            book.series,
+            book.title,
+            book.format,
+            book.series_index,
+            language=book.language,
+            publisher=book.publisher,
+            original_filename=book.original_filename,
+        )
 
     def new_temp_path(self) -> Path:
         return self.tmp_dir / uuid.uuid4().hex

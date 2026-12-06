@@ -14,6 +14,23 @@
   // A dialog re-rendered with a validation error opens again by itself.
   document.querySelectorAll("dialog[data-open]").forEach((dialog) => dialog.showModal());
 
+  // "Saved" messages asked for by a query parameter ("?naming=saved"): drop the parameter from the
+  // address, so a reload does not show the message again, and fade the message out.
+  const flashes = document.querySelectorAll(".alert[data-flash]");
+  if (flashes.length) {
+    const url = new URL(location.href);
+    flashes.forEach((flash) => url.searchParams.delete(flash.dataset.flash));
+    history.replaceState(history.state, "", url);
+    setTimeout(() => {
+      flashes.forEach((flash) => {
+        flash.style.height = `${flash.offsetHeight}px`; // a start value the height can shrink from
+        flash.getBoundingClientRect(); // apply it before the class sets the end values
+        flash.classList.add("is-fading");
+        setTimeout(() => flash.remove(), 450); // after the transition (or at once without one)
+      });
+    }, AUTO_HIDE_MS);
+  }
+
   document.addEventListener("click", (event) => {
     const target = event.target;
 
@@ -34,6 +51,11 @@
     const copyButton = target.closest("[data-copy]");
     if (copyButton) {
       copyText(copyButton.dataset.copy).then(() => flashCopied(copyButton));
+      return;
+    }
+    const tokenButton = target.closest("[data-naming-token]");
+    if (tokenButton) {
+      insertToken(tokenButton.dataset.namingToken);
       return;
     }
     if (target.closest("[data-upload-trigger]")) {
@@ -182,6 +204,18 @@
     const message = event.target.dataset.confirm;
     if (message && !window.confirm(message)) event.preventDefault();
   });
+
+  // File naming card: put a token at the cursor of the pattern field (the input event updates
+  // the preview through htmx).
+  function insertToken(token) {
+    const field = $("#naming-pattern");
+    if (!field) return;
+    const start = field.selectionStart ?? field.value.length;
+    const end = field.selectionEnd ?? start;
+    field.setRangeText(token, start, end, "end");
+    field.focus();
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }
 
   async function copyText(text) {
     if (navigator.clipboard && window.isSecureContext) {

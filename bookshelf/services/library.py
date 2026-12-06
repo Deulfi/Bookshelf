@@ -117,6 +117,9 @@ def import_book(
             metadata.title or PurePath(filename).stem,
             fmt,
             metadata.series_index,
+            language=metadata.language,
+            publisher=metadata.publisher,
+            original_filename=filename,
         )
         stored_path = storage.store_book(temp_path, root, relative)
         book = Book(
@@ -418,10 +421,7 @@ def reorganize_legacy_files(
         path = PurePath(book.file_path)
         if len(path.parts) != 1 or not _LEGACY_NAME.match(path.stem):
             continue
-        wanted = storage.schema_relative_path(
-            book.author, book.series, book.title, book.format, book.series_index
-        )
-        final = storage.move_book(book, wanted)
+        final = storage.move_book(book, storage.book_relative_path(book))
         if final is None:
             continue  # file missing: prune_missing deals with it
         book.file_path = final
@@ -739,7 +739,8 @@ def get_entry(db: Session, user: User, book_id: int) -> BookEntry | None:
 
 
 def update_metadata(db: Session, storage: Storage, book: Book, **changes: object) -> None:
-    layout_before = (book.title, book.author, book.series, book.series_index)
+    # What the naming pattern makes of the book before the edit.
+    layout_before = storage.book_relative_path(book)
     title = str(changes.pop("title", "") or "").strip()
     if title:
         book.title = title[:500]
@@ -751,17 +752,15 @@ def update_metadata(db: Session, storage: Storage, book: Book, **changes: object
         book.series_index = changes["series_index"]  # type: ignore[assignment]
     old_path = book.file_path
     final: str | None = None
-    # Files are only moved when what the path is made of changed: a book registered in place
-    # keeps its own layout (another tool may manage that folder) through any other edit.
-    layout_changed = layout_before != (book.title, book.author, book.series, book.series_index)
-    if layout_changed and storage.find_book_file(book) is not None:
-        wanted = storage.schema_relative_path(
-            book.author, book.series, book.title, book.format, book.series_index
-        )
-        if wanted != old_path:
-            final = storage.move_book(book, wanted)
-            if final is not None:
-                book.file_path = final
+    # Files are only moved when the edit changed a value the naming pattern uses: a book
+    # registered in place keeps its own layout (another tool may manage that folder) through any
+    # other edit, and so does a book stored under an earlier pattern.
+    wanted = storage.book_relative_path(book)
+    moves = wanted not in (layout_before, old_path)
+    if moves and storage.find_book_file(book) is not None:
+        final = storage.move_book(book, wanted)
+        if final is not None:
+            book.file_path = final
     try:
         db.commit()
     except BaseException:

@@ -21,6 +21,7 @@ from ..db import utcnow
 from ..models import User
 from ..storage import Storage
 from . import library as library_service
+from . import naming
 
 # Choices offered in the settings page (minutes; 0 = only on startup and on demand).
 INTERVAL_CHOICES = ((0, "Off"), (15, "Every 15 minutes"), (60, "Every hour"), (1440, "Every day"))
@@ -45,6 +46,7 @@ class LibraryScanner:
         self._started_at = 0.0
         self.last_result: ScanResult | None = None
         storage.extra_ignore = tuple(p.casefold() for p in self.ignore_patterns)
+        storage.naming_pattern = self.naming_pattern
 
     @property
     def shared(self) -> bool:
@@ -101,6 +103,25 @@ class LibraryScanner:
         patterns = tuple(dict.fromkeys(p.strip() for p in text.split(",") if p.strip()))
         self._save_state(ignore=list(patterns))
         self._storage.extra_ignore = tuple(p.casefold() for p in patterns)
+
+    @property
+    def naming_pattern(self) -> str:
+        """The file naming pattern set on the settings page (the default when unset, or when the
+        saved one was edited by hand into something unusable)."""
+        pattern = self._state().get("naming_pattern")
+        if not isinstance(pattern, str):
+            return naming.DEFAULT_PATTERN
+        try:
+            return naming.validate(pattern)
+        except naming.NamingError:
+            return naming.DEFAULT_PATTERN
+
+    def set_naming_pattern(self, pattern: str | None) -> None:
+        """Save a naming pattern (None resets it); raises NamingError for an unusable one.
+        Files already stored keep their names; uploads and metadata edits use the new one."""
+        pattern = naming.DEFAULT_PATTERN if pattern is None else naming.validate(pattern)
+        self._save_state(naming_pattern=pattern)
+        self._storage.naming_pattern = pattern
 
     def run_scan(self, user_id: int | None = None) -> ScanResult | None:
         """Scan now and wait for it: ``user_id``'s folder, or every folder when None.

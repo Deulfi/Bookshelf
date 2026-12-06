@@ -41,7 +41,8 @@ Everything runs in one small Docker container with a single SQLite database.
 - **Automatic metadata.** Title, author, series, description and cover are read from EPUB, FB2, CBZ
   (ComicInfo) and PDF files. Other formats fall back to `Author - Title.ext` file names.
 - **Library folders.** Each book gets an Audiobookshelf-style folder
-  (`Author/Series/Vol N - Title/`); point Bookshelf at an existing library and a scan imports it.
+  (`Author/Series/Vol N - Title/`), or a layout of your own from a naming pattern with a live
+  preview; point Bookshelf at an existing library and a scan imports it.
 - **Series.** A *Series* switch shows each series as one stack of covers.
 - **New versions.** *Replace file* swaps in a newer file (such as a web novel with more chapters)
   and keeps the book's details, reading position, time and sessions.
@@ -155,8 +156,13 @@ accounts are matched, and proxy pass-through details.
 
 ### Library folders
 
-Each book gets its own Audiobookshelf-style folder (`Author/Series/Vol N - Title/Title.epub`);
-editing a book's title, author or series moves its file to match. Without `BOOKSHELF_INGEST_DIR`
+Each book gets its own Audiobookshelf-style folder (`Author/Series/Vol N - Title/`) and keeps
+the file name it was uploaded with; editing a book's title, author or series moves its file to
+match. Administrators can change that
+layout under *Settings → File naming* with a pattern such as
+`[{author}/][{series}/][{seriesIndex}. ]{title}` (`[ ]` is left out when a value inside is
+missing, `{author|Unknown}` has a fallback) and see the result for a sample book or one of their
+own. A new pattern applies to uploads and later edits; files already stored keep their names. Without `BOOKSHELF_INGEST_DIR`
 every user has a folder under `<data dir>/books/<user id>/`; set it to share one folder (such as a
 NAS share). Copy files in yourself and a **Scan** picks them up — on startup, with the button next
 to Upload, or on an interval set under *Settings → Library folders*. See the

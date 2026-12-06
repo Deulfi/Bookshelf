@@ -179,6 +179,35 @@ strong { font-weight: 650; }
 .setting-inline { display: flex; gap: 8px; }
 .setting-inline .btn { height: 42px; }
 .input.setting-control { width: 220px; }
+
+/* File naming card (settings): pattern, token buttons, live preview */
+.naming-form { gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.naming-tokens { display: flex; flex-wrap: wrap; gap: 6px; }
+.naming-token {
+  padding: 3px 9px; border: 1px solid var(--border); border-radius: 99px; background: var(--surface-2);
+  font: 12.5px var(--font-mono); color: var(--text); cursor: pointer;
+}
+.naming-token:hover { border-color: var(--accent); color: var(--accent); }
+.naming-help { margin: 2px 0 0; padding-left: 18px; display: grid; gap: 3px; }
+.naming-help code { font-size: 12px; }
+.naming-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.naming-preview-head .select { max-width: 60%; }
+.naming-preview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.naming-tree, .naming-missing {
+  margin: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg); font-size: 14px;
+}
+.naming-tree { list-style: none; display: grid; gap: 4px; align-content: start; }
+.naming-tree li { display: flex; align-items: center; gap: 7px; padding-left: calc(var(--depth) * 18px); min-width: 0; }
+.naming-tree li span { overflow-wrap: anywhere; }
+.naming-tree .icon { color: var(--muted); }
+.naming-file { font-weight: 600; }
+.naming-file .icon, .naming-ext { color: var(--accent); }
+.naming-missing { display: grid; gap: 8px; align-content: start; }
+.naming-missing div { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 10px; }
+.naming-missing dt { color: var(--muted); font-size: 13px; font-weight: 600; }
+.naming-missing dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .naming-preview { grid-template-columns: minmax(0, 1fr); } }
 .btn-block { width: 100%; }
 .btn.is-copied { color: var(--accent); border-color: var(--accent); }
 .icon-btn {
@@ -218,6 +247,11 @@ textarea.input { height: auto; min-height: 120px; padding: 10px 12px; line-heigh
 .alert { padding: 10px 14px; border-radius: var(--radius-sm); font-size: 14px; font-weight: 500; margin-bottom: 16px; }
 .alert-error { background: var(--danger-soft); color: var(--danger); }
 .alert-ok { background: var(--accent-soft); color: var(--accent); }
+/* a flash message on its way out: fades and closes its gap (app.js sets the start height) */
+.alert.is-fading {
+  opacity: 0; height: 0 !important; padding-block: 0; margin-bottom: 0; overflow: hidden;
+  transition: opacity 0.25s, height 0.3s 0.1s, padding 0.3s 0.1s, margin 0.3s 0.1s;
+}
 .stack > .alert { margin-bottom: 0; }
 
 /* ---------- Cards & pages ---------- */

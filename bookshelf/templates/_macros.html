@@ -11,6 +11,8 @@
 {%- endif %}
 {%- endmacro %}
 
-{% macro alert(message, kind="error") -%}
-{% if message %}<p class="alert alert-{{ kind }}" role="{{ 'alert' if kind == 'error' else 'status' }}">{{ message }}</p>{% endif %}
+{#- ``flash``: the query parameter that asked for this message ("?naming=saved"); app.js drops it
+   from the address and fades the message out, so a reload does not show it again. -#}
+{% macro alert(message, kind="error", flash=None) -%}
+{% if message %}<p class="alert alert-{{ kind }}" role="{{ 'alert' if kind == 'error' else 'status' }}"{% if flash %} data-flash="{{ flash }}"{% endif %}>{{ message }}</p>{% endif %}
 {%- endmacro %}

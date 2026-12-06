@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Form, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
+from sqlalchemy import select
 
 from ..deps import DB, SESSION_COOKIE, AdminUser, AppStorage, CurrentUser
 from ..icons import reader_icons
-from ..models import User
-from ..services import library, reader_config, sessions, users
+from ..models import Book, User
+from ..services import library, naming, reader_config, sessions, users
 from ..services import scanner as scanner_service
 from ..templating import render
 
@@ -26,6 +28,10 @@ def _render_settings(request: Request, db: DB, user: User, status_code: int = 20
     extra.setdefault("reader_file_error", reader_config.user_config_error(storage, user))
     if user.is_admin:
         extra.setdefault("server_config_text", reader_config.server_config_text(storage))
+        extra.setdefault("naming_pattern", request.app.state.scanner.naming_pattern)
+        extra.setdefault("naming_preview", _naming_preview(db, user, extra["naming_pattern"]))
+        extra.setdefault("naming_books", _naming_books(db, user))
+        extra.setdefault("naming_tokens", naming.TOKENS)
         extra.setdefault(
             "server_config_dir", storage.reader_dir.relative_to(storage.root).as_posix()
         )
@@ -51,6 +57,11 @@ def _render_settings(request: Request, db: DB, user: User, status_code: int = 20
         reader_icons=reader_icons(),
         **extra,
     )
+
+
+def _done(action: str) -> str:
+    """The query flag that picks the message after a save or reset ("?naming=reset")."""
+    return "reset" if action == "reset" else "saved"
 
 
 @router.get("/settings")
@@ -108,7 +119,7 @@ def save_reader_config(
         return _render_settings(
             request, db, user, status_code=422, reader_error=str(exc), reader_config_text=config
         )
-    return RedirectResponse("/settings?reader=saved#web-reader", status_code=303)
+    return RedirectResponse(f"/settings?reader={_done(action)}#web-reader", status_code=303)
 
 
 @router.post("/settings/reader/layout")
@@ -141,7 +152,7 @@ def save_server_reader_config(
         return _render_settings(
             request, db, admin, status_code=422, server_error=str(exc), server_config_text=config
         )
-    return RedirectResponse("/settings?server=saved#server-reader", status_code=303)
+    return RedirectResponse(f"/settings?server={_done(action)}#server-reader", status_code=303)
 
 
 @router.post("/settings/reader/server/layout")
@@ -188,3 +199,96 @@ def set_scan_ignore(
 ) -> Response:
     request.app.state.scanner.set_ignore(patterns)
     return RedirectResponse("/settings#library-folder", status_code=303)
+
+
+# --- File naming ------------------------------------------------------------------------------
+
+_PREVIEW_BOOKS = 20
+
+
+def _naming_books(db: DB, user: User) -> list[tuple[int, str]]:
+    """The admin's most recently added books, offered as preview examples."""
+    statement = (
+        select(Book.id, Book.title)
+        .where(Book.user_id == user.id)
+        .order_by(Book.created_at.desc(), Book.id.desc())
+        .limit(_PREVIEW_BOOKS)
+    )
+    return [(row.id, row.title) for row in db.execute(statement)]
+
+
+def _naming_preview(db: DB, user: User, pattern: str, book_id: int | None = None) -> dict:
+    """What the preview partial shows: the example book's path as folders and a file, and the
+    paths it would get with its series, number or author missing."""
+    fields, fmt = naming.SAMPLE, "epub"
+    if book_id is not None:
+        book = db.scalar(select(Book).where(Book.user_id == user.id, Book.id == book_id))
+        if book is not None:
+            fields = naming.BookFields(
+                title=book.title,
+                author=book.author,
+                series=book.series,
+                series_index=book.series_index,
+                language=book.language,
+                publisher=book.publisher,
+                original_filename=book.original_filename,
+            )
+            fmt = book.format
+    try:
+        naming.validate(pattern)
+        folders, name = naming.split(pattern, fields)
+    except naming.NamingError as exc:
+        return {"error": str(exc)}
+    full = naming.render(pattern, fields, fmt)
+    missing = []
+    for label, change in (
+        ("No series", {"series": None, "series_index": None}),
+        ("No number", {"series_index": None}),
+        ("No author", {"author": None}),
+    ):
+        path = naming.render(pattern, replace(fields, **change), fmt)
+        if path != full:  # only values the pattern uses (and the book has) make a difference
+            missing.append((label, path))
+    return {"folders": folders, "name": name, "ext": fmt, "missing": missing}
+
+
+@router.post("/settings/naming/preview")
+def naming_preview(
+    request: Request,
+    db: DB,
+    admin: AdminUser,
+    pattern: Annotated[str, Form()] = "",
+    book: Annotated[str, Form()] = "",
+) -> Response:
+    """The preview partial for the pattern being typed (errors are shown in it, not as 422:
+    htmx does not swap error responses)."""
+    book_id = int(book) if book.isdigit() else None
+    return render(
+        request,
+        "partials/naming_preview.html",
+        preview=_naming_preview(db, admin, pattern, book_id),
+    )
+
+
+@router.post("/settings/naming")
+def save_naming_pattern(
+    request: Request,
+    db: DB,
+    admin: AdminUser,
+    pattern: Annotated[str, Form()] = "",
+    action: Annotated[str, Form()] = "save",
+) -> Response:
+    scanner = request.app.state.scanner
+    try:
+        scanner.set_naming_pattern(None if action == "reset" else pattern)
+    except naming.NamingError as exc:
+        return _render_settings(
+            request,
+            db,
+            admin,
+            status_code=422,
+            naming_error=str(exc),
+            naming_pattern=pattern,
+            naming_preview=_naming_preview(db, admin, pattern),
+        )
+    return RedirectResponse(f"/settings?naming={_done(action)}#file-naming", status_code=303)

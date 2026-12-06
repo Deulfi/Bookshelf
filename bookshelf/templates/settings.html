@@ -98,6 +98,45 @@
     </div>
   </section>
 
+  <section class="card" id="file-naming">
+    <h2>{{ icon('book', 18) }} File naming</h2>
+    <p class="card-sub">Where uploads are stored below the library folder, and where a book moves when an edit changes a value the pattern uses. Files already stored keep their names when you change the pattern.</p>
+    {{ alert(naming_error) }}
+    {% set done = request.query_params.get('naming') %}{% if done in ('saved', 'reset') and not naming_error %}{{ alert('File naming pattern saved.' if done == 'saved' else 'File naming pattern reset to the default.', 'ok', flash='naming') }}{% endif %}
+    <form method="post" action="/settings/naming#file-naming" class="form naming-form"
+          hx-post="/settings/naming/preview" hx-target="#naming-preview" hx-swap="innerHTML" hx-sync="this:replace"
+          hx-trigger="input changed delay:300ms from:#naming-pattern, change from:#naming-book">
+      <div class="field">
+        <label for="naming-pattern">Pattern</label>
+        <input class="input mono" id="naming-pattern" name="pattern" value="{{ naming_pattern }}" autocomplete="off" spellcheck="false" required>
+        <div class="naming-tokens" aria-label="Insert a token">
+          {% for token, label in naming_tokens.items() %}
+          <button type="button" class="naming-token" data-naming-token="{{ '{' ~ token ~ '}' }}" title="{{ label }}">{{ '{' ~ token ~ '}' }}</button>
+          {% endfor %}
+        </div>
+        <ul class="small muted naming-help">
+          <li><code>[ ]</code> optional: left out if any token inside is empty, e.g. <code>[Vol {seriesIndex} - ]</code></li>
+          <li><code>|</code> fallback text: <code>{author|Unknown}</code> writes “Unknown” when there is no author</li>
+          <li><code>/</code> starts a folder; the extension is added for you</li>
+        </ul>
+      </div>
+      <div class="naming-preview-head">
+        <span class="field-label">Preview</span>
+        <select class="select select-sm" id="naming-book" name="book" aria-label="Example book" autocomplete="off">
+          <option value="">Sample book</option>
+          {% for id, title in naming_books %}
+          <option value="{{ id }}">{{ title|truncate(60) }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div id="naming-preview" aria-live="polite">{% with preview = naming_preview %}{% include "partials/naming_preview.html" %}{% endwith %}</div>
+      <div class="actions">
+        <button class="btn btn-primary" name="action" value="save">Save pattern</button>
+        <button class="btn" name="action" value="reset" formnovalidate>Reset to default</button>
+      </div>
+    </form>
+  </section>
+
   {% endif %}
   <section class="card" id="sync-books">
     <h2>{{ icon('tablet', 18) }} Books on your e-reader</h2>
@@ -139,7 +178,7 @@
     <p class="card-sub">What the reader’s top and bottom bars show. Themes, fonts and text settings are changed in the reader itself; the bars can be arranged there too.</p>
     {{ alert(reader_error) }}
     {% if reader_file_error and not reader_error %}{{ alert('Your reader configuration file is ignored because it has an error: ' ~ reader_file_error) }}{% endif %}
-    {% if request.query_params.get('reader') == 'saved' and not reader_error %}{{ alert('Reader configuration saved.', 'ok') }}{% endif %}
+    {% set done = request.query_params.get('reader') %}{% if done in ('saved', 'reset') and not reader_error %}{{ alert('Reader configuration saved.' if done == 'saved' else 'Reader configuration reset to the defaults.', 'ok', flash='reader') }}{% endif %}
 
     <div class="layout-editor" id="layout-editor" data-elements-url="/api/reader/layout" data-save-url="/settings/reader/layout">
       <p class="muted small">Loading the bar editor…</p>
@@ -175,7 +214,7 @@
     <h2>{{ icon('book', 18) }} Web reader: server-wide defaults</h2>
     <p class="card-sub">Defaults for every user of this server (bars, themes, fonts, text settings). Everyone can still override them with their own configuration above.</p>
     {{ alert(server_error) }}
-    {% if request.query_params.get('server') == 'saved' and not server_error %}{{ alert('Server-wide reader defaults saved.', 'ok') }}{% endif %}
+    {% set done = request.query_params.get('server') %}{% if done in ('saved', 'reset') and not server_error %}{{ alert('Server-wide reader defaults saved.' if done == 'saved' else 'Server-wide reader defaults reset to the built-in ones.', 'ok', flash='server') }}{% endif %}
     <div class="layout-editor" id="server-layout-editor" data-elements-url="/api/reader/layout?scope=server" data-save-url="/settings/reader/server/layout">
       <p class="muted small">Loading the bar editor…</p>
     </div>
