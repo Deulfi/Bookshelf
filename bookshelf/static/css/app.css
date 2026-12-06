@@ -207,6 +207,19 @@ strong { font-weight: 650; }
 .naming-missing div { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 10px; }
 .naming-missing dt { color: var(--muted); font-size: 13px; font-weight: 600; }
 .naming-missing dd { margin: 0; overflow-wrap: anywhere; }
+.naming-existing { margin-top: 20px; }
+/* Match existing books: the list of moves */
+.rename-bar {
+  position: sticky; top: 64px; z-index: 1; display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; margin-bottom: 10px; padding: 10px 0; background: var(--surface);
+}
+.rename-list { list-style: none; margin: 14px 0 0; padding: 0; }
+.rename-list li { border-top: 1px solid var(--border); }
+.rename-row { display: flex; gap: 12px; padding: 12px 0; cursor: pointer; }
+.rename-row input { flex: none; width: 17px; height: 17px; margin: 3px 0 0; accent-color: var(--accent); }
+.rename-paths { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.rename-more { padding: 14px 0; }
+.rename-errors { margin: 4px 0 0; padding-left: 18px; font-weight: 400; }
 @media (max-width: 760px) { .naming-preview { grid-template-columns: minmax(0, 1fr); } }
 .btn-block { width: 100%; }
 .btn.is-copied { color: var(--accent); border-color: var(--accent); }

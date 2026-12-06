@@ -135,8 +135,24 @@
         <button class="btn" name="action" value="reset" formnovalidate>Reset to default</button>
       </div>
     </form>
+    <div class="setting-rows naming-existing">
+      <div class="setting-row">
+        <span class="setting-label">Match existing books
+          <span class="muted small setting-hint">Move the books you already have to the saved pattern. You see the list first.</span>
+        </span>
+        <a class="btn" href="/settings/rename">Show list</a>
+      </div>
+    </div>
   </section>
 
+  {% else %}
+  <section class="card card-row" id="rename-books">
+    <div>
+      <h2>Match existing books</h2>
+      <p class="card-sub no-margin">Move your books to the server’s file naming pattern. You see the list first.</p>
+    </div>
+    <a class="btn" href="/settings/rename">Show list</a>
+  </section>
   {% endif %}
   <section class="card" id="sync-books">
     <h2>{{ icon('tablet', 18) }} Books on your e-reader</h2>

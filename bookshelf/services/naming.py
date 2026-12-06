@@ -19,7 +19,9 @@ Pure functions: no FastAPI, no file system.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 
 # Audiobookshelf's folders (it reads the volume number from "Vol 2 - Title"); the file keeps the
 # name it was uploaded with.
@@ -38,9 +40,14 @@ TOKENS: dict[str, str] = {
 }
 
 # Characters that cannot appear in a Windows file or directory name.
-_INVALID_CHARS = re.compile(r"[\\/:*?\"<>|\x00-\x1f]")
+_INVALID_CHARS = re.compile(r"[\\/:*?\"<>|\x00-\x1f\x7f]")
 _VALUE_LIMIT = 100
 _SEGMENT_LIMIT = 110
+# Linux allows 255 bytes per name, and a Chinese character takes 3, an emoji 4. This leaves room
+# for " (2)", the extension and the temporary name of ``Storage.replace_book_file``.
+_SEGMENT_BYTES = 200
+# Device names Windows and SMB shares refuse, with or without an extension.
+_RESERVED = re.compile(r"(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(\.|$)", re.IGNORECASE)
 
 
 class NamingError(ValueError):
@@ -49,11 +56,20 @@ class NamingError(ValueError):
 
 def clean(value: str | None, limit: int = _VALUE_LIMIT) -> str:
     """A string that is safe as (part of) one file or folder name."""
-    value = _INVALID_CHARS.sub(" ", value or "")
+    # One spelling for "é", which can be one character or two: the same author, one folder.
+    value = unicodedata.normalize("NFC", value or "")
+    value = _INVALID_CHARS.sub(" ", value)
     value = " ".join(value.split())[:limit]
     # Windows/SMB shares reject names ending in a dot or space; "." and ".." must never
     # survive, or an author called ".." would escape the library folder.
     return value.strip(" .")
+
+
+def _clean_segment(value: str) -> str:
+    """A complete folder or file name (without extension) that every file system accepts."""
+    value = clean(value, _SEGMENT_LIMIT)
+    value = value.encode()[:_SEGMENT_BYTES].decode(errors="ignore").strip(" .")
+    return f"_{value}" if _RESERVED.match(value) else value
 
 
 @dataclass(frozen=True)
@@ -109,6 +125,7 @@ class _Group:
     nodes: tuple
 
 
+@lru_cache(maxsize=32)  # a bulk rename renders one pattern for every book
 def parse(pattern: str) -> tuple:
     """The pattern as nodes; raises NamingError with a readable message."""
     if len(pattern) > MAX_PATTERN_LENGTH:
@@ -197,8 +214,8 @@ def split(pattern: str, fields: BookFields) -> tuple[list[str], str]:
     """The folders and the file name (without extension) for ``fields``."""
     values = fields.values()
     text = _expand_top(parse(pattern), values)
-    parts = [clean(part, _SEGMENT_LIMIT) for part in text.split("/")]
-    name = parts.pop() or values["title"]
+    parts = [_clean_segment(part) for part in text.split("/")]
+    name = parts.pop() or _clean_segment(values["title"])
     return [p for p in parts if p], name
 
 

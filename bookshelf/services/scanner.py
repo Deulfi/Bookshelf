@@ -41,7 +41,8 @@ class LibraryScanner:
         self._session_factory = session_factory
         self._storage = storage
         self._state_file = state_file
-        self._lock = threading.Lock()
+        # Held by scans, and by bulk renames (``renaming.Renamer``), which must not overlap.
+        self._lock = self.lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._started_at = 0.0
         self.last_result: ScanResult | None = None

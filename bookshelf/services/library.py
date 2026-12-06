@@ -359,6 +359,12 @@ def sync_library(
             continue
         seen_files += 1
         relative = path.relative_to(root).as_posix()
+        # Linux allows names that are not valid UTF-8; the database can't store those.
+        printable = relative.encode(errors="backslashreplace").decode()
+        if printable != relative:
+            if log:
+                log(f"skipped {printable}: the name is not valid UTF-8, please rename it")
+            continue
         if relative in known_paths:
             _refresh_if_changed(db, storage, path, *known_paths[relative], now=now, log=log)
             continue
@@ -750,17 +756,22 @@ def update_metadata(db: Session, storage: Storage, book: Book, **changes: object
             setattr(book, field, value or None)
     if "series_index" in changes:
         book.series_index = changes["series_index"]  # type: ignore[assignment]
-    old_path = book.file_path
-    final: str | None = None
     # Files are only moved when the edit changed a value the naming pattern uses: a book
     # registered in place keeps its own layout (another tool may manage that folder) through any
     # other edit, and so does a book stored under an earlier pattern.
     wanted = storage.book_relative_path(book)
-    moves = wanted not in (layout_before, old_path)
-    if moves and storage.find_book_file(book) is not None:
-        final = storage.move_book(book, wanted)
-        if final is not None:
-            book.file_path = final
+    if wanted == layout_before:
+        wanted = book.file_path
+    move_and_commit(db, storage, book, wanted)
+
+
+def move_and_commit(db: Session, storage: Storage, book: Book, wanted: str) -> bool:
+    """Move ``book``'s file to ``wanted`` (if it isn't there) and commit, together with any other
+    pending change; the file goes back if the commit fails. False if the file is missing."""
+    old_path = book.file_path
+    final = storage.move_book(book, wanted) if wanted != old_path else old_path
+    if final is not None:
+        book.file_path = final
     try:
         db.commit()
     except BaseException:
@@ -770,6 +781,7 @@ def update_metadata(db: Session, storage: Storage, book: Book, **changes: object
             storage.move_book(book, old_path)
             db.rollback()
         raise
+    return final is not None
 
 
 def replace_cover(db: Session, storage: Storage, book: Book, data: bytes) -> None:

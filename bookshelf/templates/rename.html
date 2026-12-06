@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "_macros.html" import alert %}
+{% block title %}Match existing books · Bookshelf{% endblock %}
+{% block content %}
+<a class="back-link" href="/settings">{{ icon('arrow-left', 18) }} Settings</a>
+<div class="page-head">
+  <h1 class="page-title">Match existing books</h1>
+  <p class="muted">Moves your books to where the naming pattern wants them: <code>{{ pattern }}</code></p>
+</div>
+
+{{ alert(error) }}
+{% if running %}
+<section class="card">{% include "partials/rename_progress.html" %}</section>
+{% else %}
+{% if request.query_params.get('done') and job and not error %}
+{% if job.moved %}{{ alert('Moved ' ~ job.moved|thousands ~ (' book.' if job.moved == 1 else ' books.'), 'ok', flash='done') }}{% endif %}
+{% if job.failed %}
+<div class="alert alert-error" role="alert">
+  {{ job.failed|thousands }} {{ 'problem' if job.failed == 1 else 'problems' }}:
+  <ul class="rename-errors">
+    {% for message in job.errors %}<li>{{ message }}</li>{% endfor %}
+    {% if job.failed > job.errors|length %}<li>and {{ (job.failed - job.errors|length)|thousands }} more</li>{% endif %}
+  </ul>
+</div>
+{% endif %}
+{% endif %}
+{% if total %}
+<form method="post" action="/settings/rename" class="card" data-rename data-total="{{ total }}">
+  <input type="hidden" name="pattern" value="{{ pattern }}">
+  <input type="hidden" name="newest" value="{{ newest }}">
+  <input type="hidden" name="mode" value="">
+  <input type="hidden" name="ids" value="">
+  <div class="rename-bar">
+    <label class="checkbox"><input type="checkbox" data-rename-all autocomplete="off" checked> All {{ total|thousands }}</label>
+    {# app.js enables the button: it fills in which books are ticked. #}
+    <button class="btn btn-primary" data-rename-submit disabled>Move books</button>
+  </div>
+  <p class="small muted">Covers and other files that belong to a book move with it. If a name is taken, the file gets “ (2)”. Untick books in folders that another program manages.</p>
+  <ul class="rename-list">
+    {% include "partials/rename_rows.html" %}
+  </ul>
+</form>
+{% else %}
+<section class="card"><p class="no-margin">All your books match the pattern.</p></section>
+{% endif %}
+{% endif %}
+{% endblock %}

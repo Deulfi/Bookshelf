@@ -27,6 +27,7 @@ the settings page (``extra_ignore``).
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -39,6 +40,7 @@ from typing import Protocol
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .formats import detect_format
 from .models import Book
 from .services import naming
 
@@ -221,19 +223,92 @@ class Storage:
         return located[1] if located else None
 
     def move_book(self, book: Book, relative: str) -> str | None:
-        """Move a book to ``relative`` below its library root; returns the final path or None."""
+        """Move a book, and the files that belong to it (``companions``), to ``relative`` below
+        its library root; returns the final path or None if the book's file is missing."""
         located = self._locate(book)
         if located is None:
             return None
         root, source = located
         relative = self.unique_relative(root, relative, own=source)
         target = root / relative
-        if _same_file(target, source):
+        if str(target) == str(source):
             return relative
+        companions = self.companions(root, source)  # before the target adds a folder next to them
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(source), str(target))
+        if _same_file(target, source):  # only upper/lower case differs, on a disk that ignores it
+            source.rename(target)
+        else:
+            try:
+                shutil.move(str(source), str(target))
+            except OSError:
+                # A failed move may have copied the file already (it was open on Windows).
+                if source.exists():
+                    with contextlib.suppress(OSError):
+                        target.unlink(missing_ok=True)
+                self.prune_empty_parents(target.parent, root)
+                raise
+        # A folder named after the book is its own ("Vol 2 - Title"); others may hold more books.
+        title = naming.clean(book.title) or "book"
+        own_folder = target.parent != root and title[:30] in target.parent.name
+        self._move_companions(companions, source, target, own_folder)
         self.prune_empty_parents(source.parent, root)
         return relative
+
+    def companions(self, root: Path, source: Path) -> list[Path]:
+        """Files next to the book file ``source`` that belong to it and move with it.
+
+        Anything named after the book does ("Title.opf", "Title.jpg", KOReader's "Title.sdr").
+        So does every other file ("cover.jpg", "metadata.json") if the folder is the book's own:
+        not the library root, no second book in it and no subfolders, which could hold other
+        books or audiobooks. What scans ignore (".stfolder", "@eaDir") stays."""
+        try:
+            entries = [e for e in source.parent.iterdir() if not self._ignored_name(e.name)]
+        except OSError:
+            return []
+        others = [e for e in entries if e.name != source.name]
+        books = [e for e in others if detect_format(e.name) is not None and e.is_file()]
+        rest = [e for e in others if e not in books]
+        # "Vol. 1.jpg" belongs to "Vol. 1.epub", not to "Vol.epub".
+        longer = [b.stem for b in books if b.stem.startswith(f"{source.stem}.")]
+        named = [
+            e
+            for e in rest
+            if e.name.startswith(f"{source.stem}.")
+            and not any(e.name.startswith(f"{stem}.") for stem in longer)
+        ]
+        unnamed = [e for e in rest if e not in named]
+        own_folder = source.parent != root and not books and not any(e.is_dir() for e in unnamed)
+        return sorted([*named, *unnamed] if own_folder else named)
+
+    def count_companions(self, book: BookFile) -> int:
+        located = self._locate(book)
+        return len(self.companions(*located)) if located else 0
+
+    @staticmethod
+    def _move_companions(
+        companions: list[Path], source: Path, target: Path, own_folder: bool
+    ) -> None:
+        """Move ``companions`` next to ``target``. Files named after the book follow its new
+        name. In a folder that is not the book's own, "cover.jpg" becomes "<book>.cover.jpg", so
+        it can still be told whose it is. Nothing is overwritten, and a file that can't be moved
+        stays where it is."""
+        for path in companions:
+            if path.name.startswith(f"{source.stem}."):
+                names = [target.stem + path.name[len(source.stem) :]]
+            elif source.parent == target.parent:
+                continue
+            else:
+                names = [f"{target.stem}.{path.name}"]
+                if own_folder:
+                    names.insert(0, path.name)
+            with contextlib.suppress(OSError):  # even exists() fails for a name that is too long
+                for name in names:
+                    new = target.with_name(name)
+                    if new.exists() and not _same_file(new, path):
+                        continue
+                    if str(new) != str(path):
+                        shutil.move(str(path), str(new))
+                    break
 
     def prune_empty_parents(self, directory: Path, root: Path) -> None:
         """Remove ``directory`` and its parents while they are empty, never ``root`` itself."""
@@ -288,6 +363,9 @@ class Storage:
 
 def _same_file(a: Path, b: Path) -> bool:
     try:
-        return a.resolve() == b.resolve()
+        if a.resolve() == b.resolve():
+            return True
+        # A case-insensitive share mounted on Linux: two spellings of one file.
+        return str(a).casefold() == str(b).casefold() and a.samefile(b)
     except OSError:
         return False

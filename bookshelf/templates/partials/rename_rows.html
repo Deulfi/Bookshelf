@@ -1,0 +1,18 @@
+{# One page of books that would move; the last row loads the next page while scrolling. #}
+{% for move in page.moves %}
+<li>
+  <label class="rename-row">
+    <input type="checkbox" value="{{ move.id }}" data-rename-book autocomplete="off" checked>
+    <span class="rename-paths">
+      <strong>{{ move.title }}</strong>
+      <span class="mono muted">{{ move.current }}</span>
+      <span class="mono"><span class="sr-only">moves to</span><span aria-hidden="true">→</span> {{ move.wanted }}</span>
+      {% if move.extras %}<span class="small muted">+ {{ move.extras }} other {{ 'file' if move.extras == 1 else 'files' }}</span>{% endif %}
+    </span>
+  </label>
+</li>
+{% endfor %}
+{% if page.next_offset is not none %}
+<li class="muted small rename-more" hx-get="/settings/rename/rows?newest={{ newest }}&amp;offset={{ page.next_offset }}"
+    hx-trigger="intersect once" hx-target="this" hx-swap="outerHTML">Loading more books…</li>
+{% endif %}

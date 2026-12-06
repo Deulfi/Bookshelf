@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -180,3 +181,13 @@ def test_sync_skips_files_that_are_still_being_written(env):
     assert library_service.sync_library(db, storage, user) == 0
     os.utime(ingest / "A/Fresh.epub", (time.time() - 60,) * 2)
     assert library_service.sync_library(db, storage, user) == 1
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs names that are not valid UTF-8")
+def test_a_name_that_is_not_utf8_does_not_stop_the_scan(env):
+    db, storage, user, ingest = env
+    _drop(ingest, os.fsdecode(b"A/broken " + bytes([0xFF]) + b".epub"), make_epub(title="Broken"))
+    _drop(ingest, "B/Fine.epub", make_epub(title="Fine", series=None))
+    messages: list[str] = []
+    assert library_service.sync_library(db, storage, user, log=messages.append) == 1
+    assert any("not valid UTF-8" in m and m.encode() for m in messages)

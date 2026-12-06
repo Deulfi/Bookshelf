@@ -27,10 +27,12 @@ from .routers import (
     library,
     opds,
     reader,
+    renaming,
     stats,
     webdav,
     webnovels,
 )
+from .services.renaming import Renamer
 from .services.scanner import LibraryScanner
 from .storage import Storage
 from .templating import render
@@ -127,6 +129,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         reader,
         stats,
         account,
+        renaming,
         admin,
         kosync,
         bookorbit,
@@ -160,6 +163,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     scanner = LibraryScanner(app.state.sessionmaker, storage, settings.data_dir / "scan.json")
     app.state.scanner = scanner
+    app.state.renamer = Renamer(app.state.sessionmaker, storage, scanner.lock)
     scanner.start()  # scans once now, then on the interval chosen in the settings
     return app
 

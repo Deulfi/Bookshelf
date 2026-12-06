@@ -217,6 +217,39 @@
     field.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
+  /* ---------- Match existing books (settings): which books to move ---------- */
+
+  // The list loads while scrolling. With "All" ticked the form sends the books to leave out,
+  // otherwise the books to move, so rows that were never loaded follow the "All" box.
+  const renameForm = $("[data-rename]");
+  if (renameForm) {
+    const all = $("[data-rename-all]", renameForm);
+    const submit = $("[data-rename-submit]", renameForm);
+    const rows = () => [...renameForm.querySelectorAll("[data-rename-book]")];
+    const update = () => {
+      const ids = rows().filter((row) => row.checked !== all.checked).map((row) => row.value);
+      const count = all.checked ? Number(renameForm.dataset.total) - ids.length : ids.length;
+      all.indeterminate = ids.length > 0;
+      renameForm.elements.mode.value = all.checked ? "all" : "only";
+      renameForm.elements.ids.value = ids.join(",");
+      submit.disabled = count < 1;
+      submit.textContent = `Move ${count.toLocaleString("en")} ${count === 1 ? "book" : "books"}`;
+    };
+    renameForm.addEventListener("change", (event) => {
+      if (event.target === all) rows().forEach((row) => { row.checked = all.checked; });
+      update();
+    });
+    // New rows arrive ticked; they start out like the "All" box.
+    renameForm.addEventListener("htmx:beforeSwap", (event) => {
+      if (!all.checked) {
+        event.detail.serverResponse = event.detail.serverResponse.replaceAll(" checked>", ">");
+      }
+    });
+    renameForm.addEventListener("htmx:afterSettle", update);
+    window.addEventListener("pageshow", update); // also after the browser's Back button
+    update();
+  }
+
   async function copyText(text) {
     if (navigator.clipboard && window.isSecureContext) {
       return navigator.clipboard.writeText(text);

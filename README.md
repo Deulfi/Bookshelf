@@ -162,7 +162,9 @@ match. Administrators can change that
 layout under *Settings → File naming* with a pattern such as
 `[{author}/][{series}/][{seriesIndex}. ]{title}` (`[ ]` is left out when a value inside is
 missing, `{author|Unknown}` has a fallback) and see the result for a sample book or one of their
-own. A new pattern applies to uploads and later edits; files already stored keep their names. Without `BOOKSHELF_INGEST_DIR`
+own. A new pattern applies to uploads and later edits; *Match existing books* lists the books that
+are stored elsewhere and moves the ones you tick. Covers and other files that belong to a book
+move with it. Without `BOOKSHELF_INGEST_DIR`
 every user has a folder under `<data dir>/books/<user id>/`; set it to share one folder (such as a
 NAS share). Copy files in yourself and a **Scan** picks them up — on startup, with the button next
 to Upload, or on an interval set under *Settings → Library folders*. See the
