@@ -89,7 +89,11 @@ export class Prefs extends EventTarget {
                 keepalive: true,
             })
             if (!res.ok) throw new Error(`HTTP ${res.status}`)
-            if (values === this.values) writeCache(values, false)
+            if (values === this.values) {
+                const changed = readCache()?.pending
+                writeCache(values, false)
+                if (changed) this.dispatchEvent(new Event('saved'))
+            }
         } catch (error) {
             warn('could not save preferences, keeping them locally', error)
         }

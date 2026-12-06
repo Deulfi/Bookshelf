@@ -29,7 +29,7 @@ _SECTIONS = [
     (
         "device",
         "Marked for e-reader",
-        "Books you marked with “Send to e-reader”",
+        "Books you marked with “Send to reader”",
         "device=1&sort=device",
     ),
     (

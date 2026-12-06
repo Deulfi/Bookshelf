@@ -9,12 +9,24 @@ import { loadPlugins } from './elements/index.js'
 import { Panels, buildTOC, buildSearch, buildSettings } from './panels.js'
 import { ChapterFlow } from './chapter-flow.js'
 import { Sync } from './sync.js'
+import { keepOffline, savedBook, savedFile } from './offline.js'
 import {
     activeTheme, applyChromeTheme, bookCSS, onSystemThemeChange, rendererAttributes,
 } from './style.js'
 
 const boot = JSON.parse(document.getElementById('reader-bootstrap').textContent)
-const { book, config } = boot
+// Without a connection the service worker shows this page without a book (boot.offline): the
+// book is then the copy saved on this device.
+const book = boot.book ?? await savedBook(Number(location.pathname.split('/')[2]))
+if (!book) {
+    location.replace('/offline')
+    await new Promise(() => {}) // leaving the page
+}
+if (boot.offline) {
+    document.title = `${book.title} · Bookshelf`
+    history.replaceState(history.state, '', location.pathname) // a reload tries the server again
+}
+const { config } = boot
 config.tapPatterns = boot.tapPatterns ?? [] // page mode tap grids, see services/tap_patterns.py
 
 const iconTemplates = new Map([...document.getElementById('reader-icons').content.children]
@@ -23,7 +35,7 @@ const icon = name => iconTemplates.get(name)?.cloneNode(true) ?? document.create
 
 const engine = new Engine(document.getElementById('view'), { xpointers: book.format === 'epub' })
 const prefs = new Prefs({ config, serverPrefs: boot.prefs, url: boot.prefsUrl })
-const position = new Position({ document: book.document, url: book.positionUrl })
+const position = new Position({ book, userId: boot.userId, offline: Boolean(boot.offline) })
 const panels = new Panels()
 
 const ctx = {
@@ -58,7 +70,7 @@ const status = document.getElementById('reader-status')
 let chapterFlow = null
 let bars = null
 try {
-    await engine.open(book.fileUrl)
+    await engine.open(await savedFile(book) ?? book.fileUrl)
 } catch (error) {
     console.error(error)
     status.textContent = 'This book could not be opened in the browser.'
@@ -140,6 +152,7 @@ async function openBarEditor(panel) {
             config.layout = layout
             bars.rebuild(layout, engine.location)
             chapterFlow?.setOptions(layout.chapterFlow ?? {})
+            keepOffline()
         },
     })
 }
@@ -248,7 +261,10 @@ for (const attempt of attempts) {
     }
 }
 started = true
+position.begin()
 status.hidden = true
+keepOffline(book.id)
+prefs.addEventListener('saved', () => keepOffline()) // the saved reader page includes them
 if (push && engine.location) {
     position.update(engine.location)
     position.flush()

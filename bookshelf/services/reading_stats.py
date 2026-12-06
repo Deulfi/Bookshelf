@@ -159,7 +159,7 @@ def add_web_time(
     """Add reading time reported by the browser reader: to the current hour's bucket (totals,
     calendar) and to this device's current session (the book page's log). ``fraction`` and
     ``position`` are where the reading ended, ``previous_fraction`` and ``previous_position`` the
-    progress before it."""
+    progress before it, ``now`` when it ended (unix seconds)."""
     seconds = min(int(seconds), MAX_WEB_SECONDS)
     if seconds <= 0 or not document:
         return
@@ -167,7 +167,7 @@ def add_web_time(
     key = (user_id, document, now - now % 3600)
     row = _hour_bucket(db, key)
     row.seconds += seconds
-    row.last_read = now
+    row.last_read = max(row.last_read or 0, now)
 
     end = fraction if fraction is not None else previous_fraction or 0.0
     session = db.scalars(
@@ -176,6 +176,7 @@ def add_web_time(
             ReadingSession.user_id == user_id,
             ReadingSession.document == document,
             ReadingSession.device_id == device_id,
+            ReadingSession.ended_at <= now,  # offline reading arrives late (services/offline.py)
         )
         .order_by(ReadingSession.ended_at.desc())
         .limit(1)

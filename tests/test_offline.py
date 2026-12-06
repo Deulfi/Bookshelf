@@ -1,0 +1,104 @@
+"""Offline reading in the installed app: which books it keeps, and reading that arrives late."""
+
+from __future__ import annotations
+
+import time
+
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from bookshelf.models import ReadingSession, WebReadingTime
+
+from .conftest import make_epub, upload
+
+
+def _setup(client: TestClient) -> dict:
+    book_id = upload(client, "a.epub", make_epub(title="Emma")).json()["id"]
+    data = client.get(f"/api/offline?opened={book_id}").json()
+    return {"user": data["user"], **data["books"][0]}
+
+
+def _item(book: dict, ended: int, **values) -> dict:
+    return {
+        "book_id": book["id"],
+        "document": book["document"],
+        "title": book["title"],
+        "progress": "/body/DocFragment[1]/body/p[1]",
+        "fraction": 0.4,
+        "start_progress": "/body/DocFragment[1]/body",
+        "start_fraction": 0.1,
+        "seconds": 300,
+        "ended": ended,
+        "device_id": "phone",
+        **values,
+    }
+
+
+def _send(client: TestClient, book: dict, *items: dict):
+    return client.post("/api/offline/reading", json={"user_id": book["user"], "items": items})
+
+
+def _rows(client: TestClient, model) -> list:
+    with client.app.state.sessionmaker() as db:
+        return list(db.scalars(select(model)))
+
+
+def test_app_keeps_opened_then_marked_books(admin_client: TestClient) -> None:
+    ids = [
+        upload(admin_client, f"{t}.epub", make_epub(title=t)).json()["id"]
+        for t in ("One", "Two", "Three")
+    ]
+    assert admin_client.get("/api/offline").json()["books"] == []
+    admin_client.post(f"/books/{ids[0]}/device", data={"enabled": "true"})
+    data = admin_client.get(f"/api/offline?opened={ids[2]}&opened=999").json()
+    assert [b["title"] for b in data["books"]] == ["Three", "One"]
+
+
+def test_app_only_gets_own_books(admin_client: TestClient) -> None:
+    book = _setup(admin_client)
+    admin_client.post("/admin/users", data={"username": "bob", "password": "bobpass1"})
+    admin_client.post("/logout")
+    assert admin_client.get("/api/offline").status_code == 401
+    admin_client.post("/login", data={"username": "bob", "password": "bobpass1"})
+    assert admin_client.get(f"/api/offline?opened={book['id']}").json()["books"] == []
+    assert _send(admin_client, book, _item(book, int(time.time()))).status_code == 409
+
+
+def test_offline_pages(admin_client: TestClient) -> None:
+    reader = admin_client.get("/offline/read")
+    assert reader.status_code == 200 and '"offline": true' in reader.text
+    assert "Saved on this device" in admin_client.get("/offline").text
+
+
+def test_late_reading_keeps_its_time_and_counts_once(admin_client: TestClient) -> None:
+    book = _setup(admin_client)
+    yesterday = int(time.time()) - 86400
+    items = [_item(book, yesterday), _item(book, yesterday + 300, fraction=0.5)]
+    for _ in range(2):  # the answer got lost: the app sends everything again
+        assert _send(admin_client, book, *items).json() == {"added": 2}
+    [session] = _rows(admin_client, ReadingSession)
+    assert (session.started_at, session.ended_at) == (yesterday - 300, yesterday + 300)
+    assert (session.seconds, session.start_fraction, session.end_fraction) == (600, 0.1, 0.5)
+    assert sum(row.seconds for row in _rows(admin_client, WebReadingTime)) == 600
+    position = admin_client.get(book["positionUrl"]).json()
+    assert (position["percentage"], position["timestamp"]) == (0.5, yesterday + 300)
+
+
+def test_late_reading_does_not_replace_a_newer_position(admin_client: TestClient) -> None:
+    book = _setup(admin_client)
+    newer = {"progress": "/body/DocFragment[1]/body/p[2]", "fraction": 0.8, "seconds": 60}
+    admin_client.put(book["positionUrl"], json={**newer, "device_id": "phone"})
+    _send(admin_client, book, _item(book, int(time.time()) - 7200))
+    assert admin_client.get(book["positionUrl"]).json()["percentage"] == 0.8
+    # ... but it is in the log, as a session of its own
+    assert sorted(s.seconds for s in _rows(admin_client, ReadingSession)) == [60, 300]
+
+
+def test_late_reading_of_a_replaced_or_different_book(admin_client: TestClient) -> None:
+    book = _setup(admin_client)
+    now = int(time.time())
+    other = _item(book, now, document="0" * 32, title="Another book")
+    assert _send(admin_client, book, other).json() == {"added": 0}
+    older_file = _item(book, now, document="0" * 32)
+    assert _send(admin_client, book, older_file).json() == {"added": 1}
+    assert admin_client.get(book["positionUrl"]).json()["progress"] == older_file["progress"]

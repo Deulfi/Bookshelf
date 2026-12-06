@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Saved books · Bookshelf{% endblock %}
+{% block main_class %}container offline-page{% endblock %}
+{% block content %}
+<h1>Saved on this device</h1>
+<p class="muted">You can read these books without a connection to your library. Your progress syncs when it is back.</p>
+<ul class="offline-books" id="offline-books" data-module="{{ static('js/reader/offline.js') }}"></ul>
+<p class="muted" id="offline-empty" hidden>No books are saved here yet.</p>
+<a class="btn btn-primary" href="/">{{ icon('sync', 18) }} Connect to library</a>
+<template id="offline-book">
+  <li><a><img alt=""><span><strong></strong><small class="muted"></small></span></a></li>
+</template>
+<script src="{{ static('js/offline-page.js') }}" defer></script>
+{% endblock %}

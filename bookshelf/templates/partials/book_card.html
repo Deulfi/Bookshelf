@@ -13,7 +13,7 @@
     {% if entry.book.device_sync_at or entry.status == 'finished' or stacked %}
     <div class="cover-badges">
       {% if stacked %}<span class="badge-series" title="{{ entry.series_count }} books in this series">{{ entry.series_count }}</span>{% endif %}
-      {% if entry.book.device_sync_at %}<span class="badge-device" title="Marked for e-reader">{{ icon('tablet', 13) }}</span>{% endif %}
+      {% if entry.book.device_sync_at %}<span class="badge-device" title="Sent to reader">{{ icon('tablet', 13) }}</span>{% endif %}
       {% if entry.status == 'finished' %}<span class="badge-done" title="Finished">{{ icon('check', 14) }}</span>{% endif %}
     </div>
     {% endif %}

@@ -24,7 +24,9 @@ def save_progress(
     percentage: float,
     device: str,
     device_id: str,
+    timestamp: int | None = None,
 ) -> ReadingProgress:
+    """Store a position; ``timestamp`` is when it was read, if not just now."""
     record = get_progress(db, user_id, document)
     if record is None:
         record = ReadingProgress(user_id=user_id, document=document)
@@ -33,7 +35,7 @@ def save_progress(
     record.percentage = min(max(percentage, 0.0), 1.0)
     record.device = device[:200]
     record.device_id = device_id[:200]
-    record.timestamp = int(time.time())
+    record.timestamp = int(time.time()) if timestamp is None else timestamp
     db.commit()
     return record
 

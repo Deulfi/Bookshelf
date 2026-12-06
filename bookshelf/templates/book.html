@@ -68,10 +68,10 @@
       <form method="post" action="/books/{{ book.id }}/device">
         {% if book.device_sync_at %}
         <input type="hidden" name="enabled" value="false">
-        <button class="btn btn-toggle is-on" aria-pressed="true" title="Remove from the e-reader sync list">{{ icon('check', 18) }} On e-reader</button>
+        <button class="btn btn-toggle is-on" aria-pressed="true" title="Stop syncing this book to your e-reader and keeping it in the installed app">{{ icon('check', 18) }} On reader</button>
         {% else %}
         <input type="hidden" name="enabled" value="true">
-        <button class="btn btn-toggle" aria-pressed="false" title="Sync this book to your e-reader via OPDS">{{ icon('tablet', 18) }} Send to e-reader</button>
+        <button class="btn btn-toggle" aria-pressed="false" title="Sync this book to your e-reader (OPDS) and keep it in the installed app for reading offline">{{ icon('tablet', 18) }} Send to reader</button>
         {% endif %}
       </form>
       <button type="button" class="btn" data-dialog-open="edit-dialog">{{ icon('edit', 18) }} Edit</button>

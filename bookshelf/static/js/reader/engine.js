@@ -100,8 +100,9 @@ export class Engine extends EventTarget {
         return Boolean(this.renderer?.scrolled)
     }
 
-    async open(url) {
-        await this.view.open(url)
+    /** Open a book: its URL or a File. */
+    async open(source) {
+        await this.view.open(source)
         // before any page is loaded (sections load on demand): see blockScripts
         this.book?.transformTarget?.addEventListener('data', ({ detail }) => {
             if (!PAGE_TYPES.includes(detail.type)) return

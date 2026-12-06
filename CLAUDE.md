@@ -41,6 +41,7 @@ bookshelf/
                      record, manual progress), scanner (library folder scans), covers,
                      hashing, files (WebDAV store), reading_stats (KOReader + web reader stats),
                      reader_config (web reader config layers and preferences),
+                     offline (books the installed app keeps, reading reported late),
                      chapters (chapter of a sync position, for book pages)
                      naming (file naming patterns: where a book's file goes),
                      renaming (moves existing books to the pattern; holds the scan lock)
@@ -86,6 +87,10 @@ scripts/dev_seed.py  demo data for local development
   browsers cache the file for good (`VersionedStaticFiles` in `main.py`). Reader and foliate
   modules get the same through the import map (`reader_import_map`). Hashes are computed once
   per process, so restart the dev server after editing JS or CSS.
+- **Offline app.** `static/sw.js` keeps books for the installed app (PWA) and answers page loads
+  when the server is unreachable; `/offline/read` is the reader page without a book. Reading the
+  server missed waits in `js/reader/outbox.js` and is posted with its own time. Re-sent items must
+  not count twice (`services/offline.py`), and no books may stay cached after `/logout`.
 - **Forms.** Return status 422 and re-render the page with an `error` when validation fails.
   Use POST, then redirect (303) when the action succeeded.
 - **Style.** Python 3.12+, type hints, `from __future__ import annotations`, ruff (line length 100).

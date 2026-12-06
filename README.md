@@ -50,6 +50,10 @@ Everything runs in one small Docker container with a single SQLite database.
   Your library shows reading progress, a *Continue reading* row and Reading/Unread/Finished filters.
 - **Read in the browser.** Built-in reader (foliate-js) with scroll or page mode, themes and font
   settings. It continues where KOReader or Readest stopped, and the other way round.
+- **Offline reading.** Installed as an app (PWA, needs HTTPS), Bookshelf keeps the last five books
+  you opened and those marked with *Send to reader* on the device, up to 1 GB. When your server
+  can't be reached, the app opens the book you read last; reading time and position sync later.
+  Signing out removes the saved books.
 - **OPDS catalog.** Browse, search and download from your e-reader, and let KOReader keep your
   whole library or a hand-picked selection in sync on the device automatically.
 - **Reading statistics.** Total reading time, streaks, a reading calendar, time per book and an
@@ -199,7 +203,7 @@ folder automatically. Add a second OPDS catalog with one of these addresses and 
 
 | Address | Keeps on the e-reader |
 | --- | --- |
-| `http://<your-server>:8080/opds/sync` | Books you marked with *Send to e-reader* |
+| `http://<your-server>:8080/opds/sync` | Books you marked with *Send to reader* |
 | `http://<your-server>:8080/opds/books?sort=recent` | Your whole library |
 | `http://<your-server>:8080/opds/books?status=unread&sort=recent` | Books you haven't started |
 

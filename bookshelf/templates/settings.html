@@ -159,7 +159,7 @@
     <p class="card-sub">KOReader can download books automatically into a folder on your e-reader. Choose what it should keep in sync: your whole library, or only a selection.</p>
     {% for id, label, url in sync_feeds %}
     <div class="field">
-      <span class="field-label">{{ label }}{% if id == 'sync-marked' %} <span class="muted">· {{ device_count }} marked, use “Send to e-reader” on a book{% if device_count %} · <a class="link" href="/?device=true">show</a>{% endif %}</span>{% endif %}</span>
+      <span class="field-label">{{ label }}{% if id == 'sync-marked' %} <span class="muted">· {{ device_count }} marked, use “Send to reader” on a book{% if device_count %} · <a class="link" href="/?device=true">show</a>{% endif %}</span>{% endif %}</span>
       {{ copy_field(id, url) }}
     </div>
     {% endfor %}

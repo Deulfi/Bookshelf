@@ -11,10 +11,11 @@ from pydantic import BaseModel, Field
 from ..deps import DB, AppStorage, CurrentUser
 from ..formats import READABLE_FORMATS
 from ..icons import reader_icons
-from ..models import ReadingProgress, User
-from ..services import library, progress, reader_config, reading_stats, tap_patterns
+from ..models import Book, ReadingProgress, User
+from ..services import library, offline, progress, reader_config, reading_stats, tap_patterns
 from ..services.library import BookEntry
-from ..templating import render
+from ..storage import Storage
+from ..templating import render, timestamp
 
 router = APIRouter()
 
@@ -24,6 +25,36 @@ def _entry_or_404(db: DB, user: User, book_id: int) -> BookEntry:
     if entry is None:
         raise HTTPException(status_code=404, detail="Book not found.")
     return entry
+
+
+def _reader_book(book: Book) -> dict[str, Any]:
+    """What the reader needs to know about a book (also kept by the app for offline reading)."""
+    return {
+        "id": book.id,
+        "document": book.partial_md5,
+        "size": book.file_size,
+        "title": book.title,
+        "author": book.author,
+        "fileUrl": f"/books/{book.id}/file",
+        "exitUrl": f"/books/{book.id}",
+        "format": book.format,
+        "positionUrl": f"/api/books/{book.id}/position",
+    }
+
+
+def _bootstrap(db: DB, storage: Storage, user: User) -> dict[str, Any]:
+    """The reader page's data, apart from the book."""
+    return {
+        "userId": user.id,
+        "prefsUrl": "/api/reader/prefs",
+        "layoutUrl": "/api/reader/layout",
+        "layoutSaveUrl": "/settings/reader/layout",
+        "fontsUrl": "/reader/fonts/",
+        "config": reader_config.effective_config(storage, user),
+        "prefs": reader_config.get_prefs(db, user),
+        "plugins": reader_config.plugin_urls(storage),
+        "tapPatterns": tap_patterns.load_patterns(storage),
+    }
 
 
 @router.get("/read/{book_id}")
@@ -44,26 +75,7 @@ def read_book(
     book = entry.book
     if book.format not in READABLE_FORMATS:
         raise HTTPException(status_code=404, detail="This format can't be read in the browser.")
-    bootstrap = {
-        "book": {
-            "id": book.id,
-            "document": book.partial_md5,
-            "title": book.title,
-            "author": book.author,
-            "fileUrl": f"/books/{book.id}/file",
-            "exitUrl": f"/books/{book.id}",
-            "format": book.format,
-            "positionUrl": f"/api/books/{book.id}/position",
-        },
-        "prefsUrl": "/api/reader/prefs",
-        "layoutUrl": "/api/reader/layout",
-        "layoutSaveUrl": "/settings/reader/layout",
-        "fontsUrl": "/reader/fonts/",
-        "config": reader_config.effective_config(storage, user),
-        "prefs": reader_config.get_prefs(db, user),
-        "plugins": reader_config.plugin_urls(storage),
-        "tapPatterns": tap_patterns.load_patterns(storage),
-    }
+    bootstrap = {"book": _reader_book(book), **_bootstrap(db, storage, user)}
     if at or fraction is not None:
         bootstrap["resume"] = {
             "progress": at[:4000],
@@ -77,6 +89,95 @@ def read_book(
         bootstrap=bootstrap,
         reader_icons=reader_icons(),
     )
+
+
+# --- Offline reading in the installed app (static/sw.js) ---------------------------------------
+
+
+@router.get("/offline/read")
+def offline_reader(request: Request, db: DB, user: CurrentUser, storage: AppStorage) -> Response:
+    """The reader page without a book. The service worker keeps it and shows it for
+    ``/read/<id>`` while the server can't be reached; the reader then opens its saved copy."""
+    return render(
+        request,
+        "read.html",
+        user=user,
+        book=None,
+        bootstrap={"offline": True, **_bootstrap(db, storage, user)},
+        reader_icons=reader_icons(),
+    )
+
+
+@router.get("/offline")
+def offline_page(request: Request, _user: CurrentUser) -> Response:
+    """The books saved on this device, filled in by the browser; shown without a connection."""
+    return render(request, "offline.html")
+
+
+def _offline_book(entry: BookEntry, record: ReadingProgress | None) -> dict[str, Any]:
+    book = entry.book
+    cover = f"/books/{book.id}/cover?v={timestamp(book.updated_at)}" if book.has_cover else None
+    return {**_reader_book(book), "cover": cover, "position": _position(record)}
+
+
+@router.get("/api/offline")
+def offline_books(
+    db: DB,
+    user: CurrentUser,
+    storage: AppStorage,
+    opened: Annotated[list[int] | None, Query()] = None,
+) -> JSONResponse:
+    """The books the app should keep; ``opened`` are those it opened last, newest first."""
+    entries = offline.books_to_keep(db, user, opened or [])
+    return JSONResponse(
+        {
+            "user": user.id,
+            "fonts": reader_config.font_urls(storage),
+            "books": [
+                _offline_book(e, progress.get_progress(db, user.id, e.book.partial_md5))
+                for e in entries
+            ],
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+class LateReadingBody(BaseModel):
+    """See ``offline.LateReading``."""
+
+    book_id: int
+    document: str = Field(max_length=128)
+    title: str = ""
+    progress: str = Field(max_length=4000)
+    fraction: float = Field(allow_inf_nan=False)
+    start_progress: str = Field(default="", max_length=4000)
+    start_fraction: float = Field(default=0, allow_inf_nan=False)
+    seconds: float = Field(default=0, allow_inf_nan=False)
+    ended: int = Field(gt=0)
+    device: str = "Web reader"
+    device_id: str = ""
+
+
+class OfflineReadingBody(BaseModel):
+    user_id: int
+    items: list[LateReadingBody] = Field(max_length=200)
+
+
+@router.post("/api/offline/reading")
+def offline_reading(
+    body: OfflineReadingBody, db: DB, user: CurrentUser, storage: AppStorage
+) -> JSONResponse:
+    """Reading done while the server was out of reach, oldest first."""
+    if body.user_id != user.id:  # someone else signed in on the device since
+        return JSONResponse({"error": "Read by another user."}, status_code=409)
+    added = [
+        offline.add_late_reading(db, storage, user, offline.LateReading(**item.model_dump()))
+        for item in body.items
+    ]
+    return JSONResponse({"added": sum(added)})
+
+
+# --- Position and preferences ------------------------------------------------------------------
 
 
 class PositionBody(BaseModel):

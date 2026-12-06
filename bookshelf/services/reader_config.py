@@ -19,6 +19,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from sqlalchemy.orm import Session
 
@@ -377,6 +378,18 @@ def plugin_file(storage: Storage, name: str) -> Path | None:
         return None
     path = storage.reader_dir / "plugins" / name
     return path if path.is_file() else None
+
+
+def font_urls(storage: Storage) -> list[str]:
+    """URLs of the server owner's fonts, which the app keeps for offline reading."""
+    folder = storage.reader_dir / "fonts"
+    if not folder.is_dir():
+        return []
+    return [
+        f"/reader/fonts/{quote(path.name)}"
+        for path in sorted(folder.iterdir())
+        if font_file(storage, path.name) is not None
+    ]
 
 
 def font_file(storage: Storage, name: str) -> Path | None:

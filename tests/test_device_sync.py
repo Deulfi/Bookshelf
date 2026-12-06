@@ -68,11 +68,11 @@ def test_navigation_and_library_filter(admin_client: TestClient) -> None:
     upload(admin_client, "b.epub", make_epub(title="Other"))
 
     library = admin_client.get("/")
-    assert "On e-reader" not in library.text  # the filter only appears once something is marked
+    assert "On reader" not in library.text  # the filter only appears once something is marked
 
     mark(admin_client, marked)
     library = admin_client.get("/")
-    assert "On e-reader <small>1</small>" in library.text
+    assert "On reader <small>1</small>" in library.text
     assert library.text.count('class="badge-device"') == 1
 
     filtered = admin_client.get("/?device=true", headers={"HX-Request": "true"})

@@ -11,9 +11,9 @@
     {% endfor %}
     </div>
     {% if device_count or device %}
-    <label class="pill pill-toggle" title="Books marked to sync to your e-reader">
+    <label class="pill pill-toggle" title="Books sent to your e-reader and the installed app">
       <input type="checkbox" name="device" value="true" {{ 'checked' if device }}>
-      <span>{{ icon('tablet', 15) }} On e-reader <small>{{ device_count }}</small></span>
+      <span>{{ icon('tablet', 15) }} On reader <small>{{ device_count }}</small></span>
     </label>
     {% endif %}
     {# group_set says the switch was sent; without it the saved choice applies #}
