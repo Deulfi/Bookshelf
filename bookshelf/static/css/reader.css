@@ -87,12 +87,22 @@ foliate-view { display: block; width: 100%; height: 100%; }
 .bars-visible .reader-status-top { border-bottom: 1px solid var(--rb-border); }
 .bars-visible .reader-status-bottom { border-top: 1px solid var(--rb-border); }
 .reader-status-line[hidden] { display: none; }
-.reader-status-top { top: 0; padding-top: env(safe-area-inset-top); }
-.reader-status-bottom { bottom: 0; padding-bottom: env(safe-area-inset-bottom); }
-/* the bars already cover the safe area, so the line only moves by the rest of their height */
-.bars-visible .reader-status-top {
-  transform: translateY(calc(var(--rb-top-h, 0px) - env(safe-area-inset-top)));
+/* In portrait the top line sits beside the camera, at the edge like the book's text, not below
+   the cutout where it would lie in the middle of the text. With a cutout (--cutout > 0) it keeps
+   clear of the rounded corners, and a long title ends before the middle, where the camera is. */
+.reader-status-top {
+  --cutout: env(safe-area-inset-top, 0px);
+  --corner: calc(12px + min(var(--cutout) / 4, 12px));
+  top: 0;
+  padding-left: max(var(--corner), env(safe-area-inset-left));
+  padding-right: max(var(--corner), env(safe-area-inset-right));
 }
+.reader-page:not(.bars-visible) .reader-status-top > .rb-title {
+  max-width: calc(100% - min(var(--cutout) * 100, 50% + 24px));
+}
+.reader-status-bottom { bottom: 0; padding-bottom: env(safe-area-inset-bottom); }
+.bars-visible .reader-status-top { transform: translateY(var(--rb-top-h, 0px)); }
+/* the bar already covers the safe area, so the line only moves by the rest of its height */
 .bars-visible .reader-status-bottom {
   transform: translateY(calc(env(safe-area-inset-bottom) - var(--rb-bottom-h, 0px)));
 }
