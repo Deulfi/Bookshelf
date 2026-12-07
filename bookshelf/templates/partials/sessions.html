@@ -1,13 +1,15 @@
-{# Rows of the book page's reading session log. The trailing sentinel auto-loads the next page
-   when it scrolls into view inside the scrollable list (.session-scroll), so there is no button
-   to press. A row opens the reader where that session ended; web reader sessions can be deleted. #}
-{% for session in sessions %}
-{% set resume = sessions_can_resume and (session.resume_position or session.resume_fraction is not none) %}
+{# The book page's reading session log: one page of rows and the pager, which swaps this whole
+   block (htmx). A row opens the reader where that session ended; web reader sessions can be
+   deleted. #}
+<div id="session-log">
+<ul class="session-list">
+{% for session in sessions.rows %}
+{% set resume = sessions.can_resume and (session.resume_position or session.resume_fraction is not none) %}
 <li class="session">
   {% if resume %}
   {% set query = {'at': session.resume_position} if session.resume_position else {} %}
   {% if session.resume_fraction is not none %}{% set query = dict(query, fraction='%.6f'|format(session.resume_fraction)) %}{% endif %}
-  <a class="session-body" href="/read/{{ sessions_book_id }}?{{ query|urlencode }}" title="Resume reading where this session ended">
+  <a class="session-body" href="/read/{{ sessions.book_id }}?{{ query|urlencode }}" title="Resume reading where this session ended">
   {% else %}
   <div class="session-body">
   {% endif %}
@@ -17,12 +19,13 @@
       <strong>{{ session.seconds|duration }}</strong>
     </div>
     <div class="session-sub muted">
-      <span>{{ session.source }}</span>
-      <span>{% if session.chapters %}{{ session.chapters }} · {% endif %}{{ session.detail }}</span>
+      <span class="session-device" title="{{ session.source }}">{{ session.source }}</span>
+      <span class="session-detail">{% if session.chapters %}{{ session.chapters }} · {% endif %}{{ session.detail }}</span>
     </div>
   {% if resume %}</a>{% else %}</div>{% endif %}
   {% if session.id %}
-  <form method="post" action="/books/{{ sessions_book_id }}/sessions/{{ session.id }}/delete" data-confirm="Delete this reading session? Its time is also removed from your statistics.">
+  <form method="post" action="/books/{{ sessions.book_id }}/sessions/{{ session.id }}/delete" data-confirm="Delete this reading session? Its time is also removed from your statistics.">
+    <input type="hidden" name="page" value="{{ sessions.page }}">
     <button class="icon-btn session-delete" aria-label="Delete this session" title="Delete this session">{{ icon('trash', 15) }}</button>
   </form>
   {% else %}
@@ -30,8 +33,21 @@
   {% endif %}
 </li>
 {% endfor %}
-{% if sessions_more_url %}
-<li class="session-more" hx-get="{{ sessions_more_url }}"
-    hx-trigger="intersect once root:.session-scroll" hx-target="this" hx-swap="outerHTML"
-    hx-push-url="false">Loading more…</li>
+</ul>
+{% if sessions.total > sessions.sizes[0] %}
+{% set url = '/books/%d/sessions'|format(sessions.book_id) %}
+<div class="session-pager" hx-target="#session-log" hx-swap="outerHTML" hx-push-url="false">
+  <label class="session-size">
+    <span>Per page</span>
+    <select class="select select-sm" id="session-size" name="per_page" autocomplete="off" hx-get="{{ url }}" hx-trigger="change">
+      {% for size in sessions.sizes %}<option{{ ' selected' if size == sessions.per_page }}>{{ size }}</option>{% endfor %}
+    </select>
+  </label>
+  <div class="session-pages">
+    <button type="button" class="icon-btn" id="session-prev" aria-label="Newer sessions" title="Newer sessions" hx-get="{{ url }}?page={{ sessions.page - 1 }}"{{ ' disabled' if sessions.page == 1 }}>{{ icon('chevron-left', 18) }}</button>
+    <span aria-live="polite">Page {{ sessions.page }} of {{ sessions.pages }}</span>
+    <button type="button" class="icon-btn" id="session-next" aria-label="Older sessions" title="Older sessions" hx-get="{{ url }}?page={{ sessions.page + 1 }}"{{ ' disabled' if sessions.page == sessions.pages }}>{{ icon('chevron-right', 18) }}</button>
+  </div>
+</div>
 {% endif %}
+</div>

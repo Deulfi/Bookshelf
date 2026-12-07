@@ -16,6 +16,7 @@ reader's time.
 from __future__ import annotations
 
 import logging
+import math
 import sqlite3
 import time
 from collections import defaultdict
@@ -81,6 +82,14 @@ class SessionRow:
     resume_position: str = ""
     resume_fraction: float | None = None
     id: int | None = None  # web reader sessions only; KOReader's come from its own file
+
+
+@dataclass(frozen=True)
+class SessionPage:
+    rows: list[SessionRow]
+    page: int  # 1-based
+    pages: int
+    total: int  # sessions on all pages
 
 
 @dataclass(frozen=True)
@@ -186,6 +195,7 @@ def add_web_time(
         session.ended_at = now
         session.end_fraction = end
         session.end_position = position
+        session.device = device[:200]  # it may have been renamed
     else:
         db.add(
             ReadingSession(
@@ -447,12 +457,12 @@ def book_sessions(
     *,
     db: Session,
     user_id: int,
-    offset: int = 0,
-    limit: int = 10,
+    page: int = 1,
+    per_page: int = 5,
     outline: chapters.Outline | None = None,
-) -> tuple[list[SessionRow], bool]:
-    """Reading sessions of one book from the web reader and KOReader, newest first, and
-    whether there are more after this page. With the book's ``outline``, rows say which chapters
+) -> SessionPage:
+    """Reading sessions of one book from the web reader and KOReader, newest first. A
+    ``page`` past the end gives the last one. With the book's ``outline``, rows say which chapters
     they started and ended in."""
     web = db.scalars(
         select(ReadingSession)
@@ -464,13 +474,16 @@ def book_sessions(
     found += [(sitting[0], sitting) for sitting in _koreader_sessions(path, md5)]
     found.sort(key=lambda item: item[0], reverse=True)
     # Only this page's rows: finding a row's chapters can mean reading them from the book.
-    page = [
+    pages = max(1, math.ceil(len(found) / per_page))
+    page = min(max(page, 1), pages)
+    start = (page - 1) * per_page
+    rows = [
         _web_row(session, tz, outline)
         if isinstance(session, ReadingSession)
         else _koreader_row(session, tz, outline)
-        for _, session in found[offset : offset + limit]
+        for _, session in found[start : start + per_page]
     ]
-    return page, len(found) > offset + limit
+    return SessionPage(rows, page, pages, len(found))
 
 
 def _web_row(session: ReadingSession, tz: ZoneInfo, outline: chapters.Outline | None) -> SessionRow:

@@ -178,6 +178,7 @@ def _render_book(
     progress_error: str | None = None,
     replace_error: str | None = None,
     link_error: str | None = None,
+    sessions_page: int = 1,
 ) -> Response:
     stats = reading_stats.book_stats(
         reading_stats.statistics_path(storage, user.id),
@@ -216,41 +217,61 @@ def _render_book(
         progress_error=progress_error,
         replace_error=replace_error,
         link_error=link_error,
-        **_sessions_page(request, db, storage, user, entry.book, offset=0),
+        sessions=_sessions(request, db, storage, user, entry.book, page=sessions_page),
     )
 
 
-SESSIONS_PAGE_SIZE = 10
+SESSION_PAGE_SIZES = (5, 10, 25, 50, 100)  # the first one is the default
+SESSION_SIZE_COOKIE = "bookshelf_sessions_per_page"  # remembered per browser
 
 
-def _sessions_page(
-    request: Request, db: DB, storage: AppStorage, user: User, book: Book, *, offset: int
-) -> dict:
+def _sessions(
+    request: Request,
+    db: DB,
+    storage: AppStorage,
+    user: User,
+    book: Book,
+    *,
+    page: int,
+    per_page: int | None = None,
+) -> dict[str, object]:
     """Template values for one page of the book's reading sessions."""
-    sessions, more = reading_stats.book_sessions(
+    if per_page is None:
+        saved = request.cookies.get(SESSION_SIZE_COOKIE, "")
+        per_page = next((n for n in SESSION_PAGE_SIZES if str(n) == saved), SESSION_PAGE_SIZES[0])
+    result = reading_stats.book_sessions(
         reading_stats.statistics_path(storage, user.id),
         book.partial_md5,
         request.app.state.settings.tzinfo,
         db=db,
         user_id=user.id,
-        offset=offset,
-        limit=SESSIONS_PAGE_SIZE,
+        page=page,
+        per_page=per_page,
         outline=chapters.outline_of(storage, book),
     )
-    next_offset = offset + SESSIONS_PAGE_SIZE
     return {
-        "sessions": sessions,
-        "sessions_more_url": f"/books/{book.id}/sessions?offset={next_offset}" if more else None,
-        "sessions_book_id": book.id,
-        "sessions_can_resume": book.format in READABLE_FORMATS,
+        "rows": result.rows,
+        "page": result.page,
+        "pages": result.pages,
+        "total": result.total,
+        "per_page": per_page,
+        "sizes": SESSION_PAGE_SIZES,
+        "book_id": book.id,
+        "can_resume": book.format in READABLE_FORMATS,
     }
 
 
 @router.get("/books/{book_id}")
 def book_page(
-    request: Request, db: DB, user: CurrentUser, storage: AppStorage, book_id: int
+    request: Request,
+    db: DB,
+    user: CurrentUser,
+    storage: AppStorage,
+    book_id: int,
+    sessions_page: int = 1,
 ) -> Response:
-    return _render_book(request, db, storage, user, _entry_or_404(db, user, book_id))
+    entry = _entry_or_404(db, user, book_id)
+    return _render_book(request, db, storage, user, entry, sessions_page=sessions_page)
 
 
 @router.get("/books/{book_id}/sessions")
@@ -260,21 +281,33 @@ def book_sessions(
     user: CurrentUser,
     storage: AppStorage,
     book_id: int,
-    offset: int = 0,
+    page: int = 1,
+    per_page: int | None = None,
 ) -> Response:
-    """More rows of the book page's reading session log (htmx)."""
+    """Another page of the book page's reading session log (htmx). ``per_page`` is remembered."""
     book = _entry_or_404(db, user, book_id).book
-    page = _sessions_page(request, db, storage, user, book, offset=max(0, offset))
-    return render(request, "partials/sessions.html", **page)
+    if per_page not in SESSION_PAGE_SIZES:
+        per_page = None
+    sessions = _sessions(request, db, storage, user, book, page=page, per_page=per_page)
+    response = render(request, "partials/sessions.html", sessions=sessions)
+    if per_page is not None:
+        response.set_cookie(
+            SESSION_SIZE_COOKIE, str(per_page), max_age=365 * 86400, httponly=True, samesite="lax"
+        )
+    return response
 
 
 @router.post("/books/{book_id}/sessions/{session_id}/delete")
-def delete_session(db: DB, user: CurrentUser, book_id: int, session_id: int) -> Response:
+def delete_session(
+    db: DB, user: CurrentUser, book_id: int, session_id: int, page: Annotated[int, Form()] = 1
+) -> Response:
     """Delete a web reader session (and its time in the statistics)."""
     book = _entry_or_404(db, user, book_id).book
     if not reading_stats.delete_web_session(db, user.id, book.partial_md5, session_id):
         raise HTTPException(status_code=404, detail="Session not found.")
-    return RedirectResponse(f"/books/{book_id}#sessions-title", status_code=303)
+    return RedirectResponse(
+        f"/books/{book_id}?sessions_page={page}#sessions-title", status_code=303
+    )
 
 
 @router.post("/books/{book_id}/progress")

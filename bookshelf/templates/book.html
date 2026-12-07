@@ -114,12 +114,10 @@
       <div class="wide"><dt>KOReader document ID</dt><dd class="mono">{{ book.partial_md5 }}</dd></div>
     </dl>
 
-    {% if sessions %}
+    {% if sessions.rows %}
     <section class="sessions" aria-labelledby="sessions-title">
       <h2 class="sessions-title" id="sessions-title">{{ icon('chart', 16) }} Reading sessions</h2>
-      <div class="session-scroll" tabindex="0">
-        <ul class="session-list">{% include "partials/sessions.html" %}</ul>
-      </div>
+      {% include "partials/sessions.html" %}
     </section>
     {% endif %}
   </div>

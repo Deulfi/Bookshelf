@@ -1,6 +1,7 @@
 // Side panels: table of contents, search and the settings panel (generated from
 // config.settings).
 import { controlOptions } from './config.js'
+import { MAX_NAME, automaticName, customName, setCustomName } from './device.js'
 
 export class Panels extends EventTarget {
     #panels = new Map()
@@ -440,6 +441,30 @@ function stepButton(text, label) {
     return b
 }
 
+/** The name of this device. Not a control: those are preferences, shared by all devices. */
+function deviceGroup() {
+    const group = document.createElement('section')
+    group.className = 'rp-group'
+    const heading = document.createElement('h3')
+    heading.textContent = 'This device'
+    const row = document.createElement('div')
+    row.className = 'rp-row'
+    const label = document.createElement('label')
+    label.textContent = 'Name in the reading sessions'
+    label.htmlFor = 'rp-device-name'
+    const input = document.createElement('input')
+    input.id = 'rp-device-name'
+    input.className = 'input'
+    input.maxLength = MAX_NAME
+    input.autocomplete = 'off'
+    input.placeholder = automaticName()
+    input.value = customName()
+    input.addEventListener('input', () => setCustomName(input.value))
+    row.append(label, input)
+    group.append(heading, row)
+    return group
+}
+
 export function buildSettings(container, config, prefs, { onArrangeBars, onTapPreview } = {}) {
     const updaters = new Map()
     container.replaceChildren()
@@ -481,6 +506,7 @@ export function buildSettings(container, config, prefs, { onArrangeBars, onTapPr
         }
         container.append(group)
     }
+    container.append(deviceGroup())
     const reset = document.createElement('button')
     reset.type = 'button'
     reset.className = 'btn rp-reset'

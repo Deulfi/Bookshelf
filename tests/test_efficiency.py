@@ -38,10 +38,11 @@ def test_session_log_only_looks_up_the_chapters_it_shows(
     toc = tuple((i, f"Chapter {i + 1}") for i in range(30))
     outline = chapters.Outline(30, toc, (100,) * 30)  # no source: reading a file would fail
     with client.app.state.sessionmaker() as db:
-        rows, more = reading_stats.book_sessions(
-            tmp_path, "x", ZoneInfo("UTC"), db=db, user_id=1, offset=10, limit=10, outline=outline
+        result = reading_stats.book_sessions(
+            tmp_path, "x", ZoneInfo("UTC"), db=db, user_id=1, page=2, per_page=10, outline=outline
         )
-    assert more and len(rows) == 10
+    rows = result.rows
+    assert (len(rows), result.page, result.pages, result.total) == (10, 2, 30, 300)
     assert rows[0].detail == "page 290 of 300"
     assert rows[0].chapters == "Ch. 30"
     assert len(looked_up) == 20  # start and end of ten rows

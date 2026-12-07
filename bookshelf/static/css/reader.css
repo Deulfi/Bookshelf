@@ -511,6 +511,9 @@ body.tap-peek .reader-panel, body.tap-peek .reader-scrim { opacity: 0; transitio
   border: 1px solid var(--rb-border); font: 600 15px/1 var(--font-serif);
 }
 .rp-swatch-auto { background: linear-gradient(135deg, #ffffff 50%, #151513 50%); color: #888; }
+/* Buttons follow the reader theme, not the system's light or dark mode. */
+.reader-panel .btn:not(.btn-primary) { background: var(--rb-surface); border-color: var(--rb-border); }
+.reader-panel .btn:not(.btn-primary):hover { background: var(--rb-hover); }
 .rp-reset { margin-top: 12px; width: 100%; justify-content: center; }
 
 /* ---------- Phones ---------- */

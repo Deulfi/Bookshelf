@@ -271,7 +271,7 @@ def test_web_reader_sessions(admin_client: TestClient) -> None:
     page = admin_client.get(f"/books/{book_id}").text
     assert "Reading sessions" in page
     assert "10% → 15%" in page and "15% → 50%" in page
-    assert "Show more" not in page
+    assert "Per page" not in page  # fewer than the smallest page size
 
 
 def test_reader_position_updates_create_a_session(admin_client: TestClient) -> None:
@@ -281,6 +281,19 @@ def test_reader_position_updates_create_a_session(admin_client: TestClient) -> N
     _put_position(admin_client, book_id, 90)
     page = admin_client.get(f"/books/{book_id}").text
     assert "Reading sessions" in page and "Web reader" in page and "2 min" in page
+
+
+def test_a_continued_session_takes_the_new_device_name(admin_client: TestClient) -> None:
+    book_id = upload(admin_client, "a.epub", make_epub(title="Dracula")).json()["id"]
+    for device in ("Web reader (Brave PWA, Android)", "My phone"):
+        body = {"progress": "/body/DocFragment[1]/body/p[1]", "fraction": 0.1, "seconds": 60}
+        response = admin_client.put(
+            f"/api/books/{book_id}/position", json=body | {"device": device}
+        )
+        assert response.status_code == 200
+    sessions = admin_client.get(f"/books/{book_id}/sessions").text
+    assert sessions.count('class="session"') == 1
+    assert "My phone" in sessions and "Brave" not in sessions
 
 
 def test_koreader_sessions_and_paging(admin_client: TestClient, tmp_path: Path) -> None:
@@ -301,17 +314,24 @@ def test_koreader_sessions_and_paging(admin_client: TestClient, tmp_path: Path) 
     )
 
     page = admin_client.get(f"/books/{book_id}").text
-    assert page.count('class="session"') == 10
+    assert page.count('class="session"') == 5
+    assert "Page 1 of 3" in page
     assert "pages 34–36 of 100" in page  # the newest sitting comes first
     assert "pages 1–3" not in page
-    assert f"/books/{book_id}/sessions?offset=10" in page
-    # Auto-loading scroll list, not a button to press: the sentinel loads on intersect.
-    assert "session-scroll" in page
-    assert 'hx-trigger="intersect' in page and "Show more" not in page
 
-    more = admin_client.get(f"/books/{book_id}/sessions?offset=10").text
-    assert more.count('class="session"') == 2
-    assert "pages 1–3 of 100" in more and "Show more" not in more
+    last = admin_client.get(f"/books/{book_id}/sessions?page=3").text
+    assert last.count('class="session"') == 2
+    assert "pages 1–3 of 100" in last
+    # Past the end (after deleting the last page's only session) is the last page.
+    assert "Page 3 of 3" in admin_client.get(f"/books/{book_id}?sessions_page=9").text
+
+    # The page size is remembered; unknown ones are ignored.
+    assert "Page 1 of 2" in admin_client.get(f"/books/{book_id}/sessions?per_page=10").text
+    assert "Page 1 of 2" in admin_client.get(f"/books/{book_id}/sessions?per_page=7").text
+    assert "Page 1 of 2" in admin_client.get(f"/books/{book_id}").text
+    everything = admin_client.get(f"/books/{book_id}/sessions?per_page=100").text
+    assert everything.count('class="session"') == 12
+    assert "Page 1 of 1" in everything  # the selector stays, to go back
 
     admin_client.post("/admin/users", data={"username": "bob", "password": "bobpass1"})
     admin_client.post("/logout")

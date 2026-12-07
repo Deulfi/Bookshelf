@@ -4,6 +4,7 @@
 //
 // It also counts reading time for the statistics page: the time between two page moves, at
 // most MAX_PAGE_TIME each (like KOReader's default), and nothing while the tab is hidden.
+import { deviceName } from './device.js'
 import { savedBook } from './offline.js'
 import * as outbox from './outbox.js'
 
@@ -14,7 +15,6 @@ const READ_TIMEOUT = 4000
 const OFFLINE_READ_TIMEOUT = 1500 // when the page itself already came from this device
 const SEND_TIMEOUT = 10_000
 const DEVICE_KEY = 'bookshelf-reader-device'
-export const DEVICE_NAME = 'Web reader'
 
 /** A stable id for this browser, so other devices' updates can be told from our own. */
 export function deviceId() {
@@ -186,7 +186,7 @@ export class Position {
                 start_fraction: start.fraction,
                 seconds,
                 ended,
-                device: DEVICE_NAME,
+                device: deviceName(),
                 device_id: this.#device,
             }, record.time)
             if (kept) return
@@ -206,7 +206,7 @@ export class Position {
                 body: JSON.stringify({
                     progress: record.progress,
                     fraction: record.fraction,
-                    device: DEVICE_NAME,
+                    device: deviceName(),
                     device_id: this.#device,
                     seconds,
                 }),
