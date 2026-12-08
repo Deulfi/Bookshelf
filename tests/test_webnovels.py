@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from bookshelf.config import Settings
 from bookshelf.main import create_app
@@ -565,6 +565,15 @@ def test_relinking_after_a_failed_link_is_allowed(configured_client: TestClient)
         {"job-fetch": _done("job-fetch", novel_id="nv9"), "job-latest": _done("job-latest")},
     )
     _use(configured_client, fake2)
+    submit = fake2.submit_fetch
+
+    def submit_while_others_write(*args, **kwargs):
+        with configured_client.app.state.sessionmaker() as db:
+            db.execute(update(WebnovelImport).values(message="written meanwhile"))
+            db.commit()  # "database is locked" if linking holds the write lock by now
+        return submit(*args, **kwargs)
+
+    fake2.submit_fetch = submit_while_others_write
     resp = configured_client.post(
         f"/books/{book_id}/link", data={"url": URL}, follow_redirects=False
     )

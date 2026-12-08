@@ -414,7 +414,7 @@ def _measure_spines(db: Session, storage: Storage, user: User) -> None:
         Book.format == "epub", Book.spine_length.is_(None)
     )
     rows = db.execute(missing.with_only_columns(Book.id, Book.user_id, Book.file_path)).all()
-    for number, row in enumerate(rows, start=1):
+    for row in rows:
         path = storage.find_book_file(row)
         if path is None:
             continue  # prune_missing deals with it
@@ -426,9 +426,7 @@ def _measure_spines(db: Session, storage: Storage, user: User) -> None:
             .values(spine_length=outline.spine_length if outline else 0, updated_at=Book.updated_at)
             .execution_options(synchronize_session=False)
         )
-        if number % 20 == 0:
-            db.commit()  # don't keep others from writing
-    db.commit()
+        db.commit()  # opening the next file can take long: don't keep others from writing
 
 
 def _refresh_if_changed(

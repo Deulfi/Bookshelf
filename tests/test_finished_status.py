@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import io
+import os
+import zipfile
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -69,6 +73,33 @@ def test_a_scanned_web_novel_is_not_finished_early(
             db.refresh(book)
             assert book.updated_at == updated_at
         assert book.spine_length == 100
+
+
+@pytest.mark.parametrize("scanned_by_older_version", [False, True])
+def test_a_damaged_epub_does_not_stop_the_scan(
+    admin_client: TestClient, scanned_by_older_version: bool
+) -> None:
+    data = io.BytesIO(make_chapter_epub("Damaged", 3))
+    with zipfile.ZipFile(data) as archive:
+        opf = next(i for i in archive.infolist() if i.filename.endswith(".opf"))
+    damaged = bytearray(data.getvalue())
+    # An unknown compression method, in the archive's directory (the name's last occurrence).
+    damaged[damaged.rfind(opf.filename.encode()) - 46 + 10] = 99
+    state = admin_client.app.state
+    with state.sessionmaker() as db:
+        user = db.scalar(select(User))
+        root = state.storage.library_root(user.id)
+        root.mkdir(parents=True, exist_ok=True)
+        files = {"a.epub": bytes(damaged), "b.epub": make_chapter_epub("Good", 3)}
+        for name, content in files.items():
+            (root / name).write_bytes(content)
+            os.utime(root / name, (1, 1))  # not "still being written"
+        if scanned_by_older_version:
+            book = library.import_from_disk(db, state.storage, user, root / "a.epub")
+            assert book.spine_length is None
+        library.sync_library(db, state.storage, user)
+        lengths = dict(db.execute(select(Book.original_filename, Book.spine_length)).all())
+    assert lengths == {"a.epub": 0, "b.epub": 3}
 
 
 def test_library_filter_keeps_a_long_mid_book_out_of_finished(admin_client: TestClient) -> None:

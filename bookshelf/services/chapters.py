@@ -143,7 +143,7 @@ class Outline:
         path, mtime_ns, size = self.source
         try:
             return _section(path, mtime_ns, size, self.spine_hrefs[index])
-        except (OSError, ValueError, KeyError, ET.ParseError, zipfile.BadZipFile, RecursionError):
+        except Exception:  # zipfile raises many types for damaged files; they must not stop a scan
             return None
 
 
@@ -210,7 +210,7 @@ def outline_of_path(path: Path) -> Outline | None:
     try:
         stat = path.stat()
         outline = _outline(str(path), stat.st_mtime_ns, stat.st_size)
-    except (OSError, ValueError, KeyError, ET.ParseError, zipfile.BadZipFile, RecursionError):
+    except Exception:  # zipfile raises many types for damaged files; they must not stop a scan
         return None
     return outline if outline.spine_length else None
 

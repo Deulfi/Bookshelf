@@ -141,15 +141,16 @@ class WebnovelImports:
         the book gains a novel id for future refreshes. Transferred web novels resume this way."""
         url = _clean_url(url)
         existing = for_book(db, user, book.id)
+        # A live link (running, or already attached to a novel) must not be clobbered. A leftover
+        # from a link that never worked (failed/canceled, no novel id) is just noise: drop it, so
+        # the user can try again.
+        if existing is not None and (existing.state == "running" or existing.novel_id):
+            raise WebnovelError("This book is already linked to a web source.")
+        # Before any change: a write would lock the database for as long as lncrawl takes.
+        job_id = self._client_or_error().submit_fetch(url, full=False)
         if existing is not None:
-            # A live link (running, or already attached to a novel) must not be clobbered. A
-            # leftover from a link that never worked (failed/canceled, no novel id) is just noise:
-            # drop it, so the user can try again.
-            if existing.state == "running" or existing.novel_id:
-                raise WebnovelError("This book is already linked to a web source.")
             db.delete(existing)
             db.flush()
-        job_id = self._client_or_error().submit_fetch(url, full=False)
         record = WebnovelImport(
             user_id=user.id,
             book_id=book.id,
