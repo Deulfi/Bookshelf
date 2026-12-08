@@ -310,6 +310,17 @@ def delete_session(
     )
 
 
+@router.get("/books/{book_id}/chapters")
+def chapter_list(
+    request: Request, db: DB, user: CurrentUser, storage: AppStorage, book_id: int
+) -> Response:
+    """The chapters to pick from in the progress dialog (htmx). Not part of the book page: web
+    novels have thousands."""
+    outline = chapters.outline_of(storage, _entry_or_404(db, user, book_id).book)
+    titles = outline.chapter_titles if outline else []
+    return render(request, "partials/chapter_list.html", titles=titles)
+
+
 @router.post("/books/{book_id}/progress")
 def set_progress(
     request: Request,

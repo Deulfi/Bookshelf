@@ -69,6 +69,10 @@ class WebnovelUnavailable(WebnovelError):
     """
 
 
+class WebnovelNoAnswer(WebnovelUnavailable):
+    """lncrawl got the request but did not answer in time; it may still act on it."""
+
+
 class JobStatus(IntEnum):
     PENDING = 0
     RUNNING = 1
@@ -224,6 +228,8 @@ class WebnovelClient:
             raise WebnovelError(
                 f"The web-novel server rejected the request ({exc.response.status_code})."
             ) from exc
+        except httpx.ReadTimeout as exc:
+            raise WebnovelNoAnswer("The web-novel server did not answer in time.") from exc
         except httpx.HTTPError as exc:
             raise WebnovelUnavailable(f"Could not reach the web-novel server: {exc}.") from exc
 
@@ -442,24 +448,29 @@ def delete_import(db: Session, record: WebnovelImport, settings: Settings | None
     db.commit()
 
 
-def cancel_import(
-    db: Session, settings: Settings, user: User, record: WebnovelImport
-) -> WebnovelImport:
-    """Stop a running fetch. Tells lncrawl to cancel the job (best effort) and marks it here."""
+def cancel_import(db: Session, record: WebnovelImport) -> str | None:
+    """Mark a running fetch as canceled. Returns the lncrawl job to stop, if there is one
+    (``cancel_job``, after answering the request)."""
     if record.state != "running":
-        return record
-    client = WebnovelClient.from_settings(settings)
-    if client is not None and record.job_id:
-        try:
-            with client:
-                client.cancel_job(record.job_id)
-        except WebnovelError:
-            pass  # cancel is best effort; mark it canceled locally regardless
+        return None
+    job_id = record.job_id
     record.state = "canceled"
     record.job_id = None
     _log(record, "Canceled.")
     db.commit()
-    return record
+    return job_id
+
+
+def cancel_job(settings: Settings, job_id: str) -> None:
+    """Tell lncrawl to stop a job (best effort)."""
+    client = WebnovelClient.from_settings(settings)
+    if client is None:
+        return
+    try:
+        with client:
+            client.cancel_job(job_id)
+    except WebnovelError:
+        pass
 
 
 def start_import(db: Session, settings: Settings, user: User, url: str) -> WebnovelImport:
@@ -514,18 +525,14 @@ def link_book(db: Session, settings: Settings, user: User, book: Book, url: str)
     return record
 
 
-def start_refresh(
-    db: Session, settings: Settings, user: User, record: WebnovelImport
-) -> WebnovelImport:
-    """Re-run the novel through lncrawl's fetch-latest (new chapters, then a fresh EPUB)."""
+def start_refresh(db: Session, record: WebnovelImport) -> WebnovelImport:
+    """Queue the novel for lncrawl's fetch-latest (new chapters, then a fresh EPUB). Does not
+    talk to lncrawl: a running import without a job is sent by the next ``advance``."""
     if record.state == "running":
         return record
     if not record.novel_id:
         raise WebnovelError("This novel can't be refreshed yet.")
-    client = _client_or_error(settings)
-    with client:
-        job_id = client.submit_fetch_latest(record.novel_id)
-    record.job_id = job_id
+    record.job_id = None
     record.state = "running"
     record.stage = "update"
     _log(record, "Checking for new chapters.")
@@ -533,32 +540,41 @@ def start_refresh(
     return record
 
 
-def retry_import(
-    db: Session, settings: Settings, user: User, record: WebnovelImport
-) -> WebnovelImport:
-    """Start a failed or canceled import again from where it can pick up: a novel lncrawl
-    already knows is updated (fetch-latest), a book being linked reads its source again, and a
-    new novel is crawled again (lncrawl skips the chapters it already downloaded)."""
+def retry_import(db: Session, record: WebnovelImport) -> WebnovelImport:
+    """Queue a failed or canceled import again, like ``start_refresh``, from where it can pick
+    up: a novel lncrawl already knows is updated (fetch-latest), a book being linked reads its
+    source again, and a new novel is crawled again (lncrawl skips the chapters it already
+    downloaded)."""
     if record.state not in ("failed", "canceled"):
         return record
     if record.novel_id:
-        return start_refresh(db, settings, user, record)
-    client = _client_or_error(settings)
-    linking = record.book_id is not None
-    with client:
-        record.job_id = client.submit_fetch(record.source_url, full=not linking)
+        return start_refresh(db, record)
+    record.job_id = None
     record.state = "running"
-    record.stage = "link" if linking else "fetch"
+    record.stage = "link" if record.book_id is not None else "fetch"
     _log(record, "Trying again.")
     db.commit()
     return record
 
 
+def send_queued(
+    sessions: Callable[[], Session], storage: Storage, settings: Settings, import_id: int
+) -> None:
+    """Send a queued import to lncrawl, after the request that queued it was answered. If that
+    doesn't work out (restart, lncrawl down), the next status poll sends it."""
+    with sessions() as db:
+        record = db.get(WebnovelImport, import_id)
+        user = db.get(User, record.user_id) if record is not None else None
+        if record is not None and user is not None and not record.job_id:
+            advance(db, storage, settings, user, record)
+
+
 def advance(
     db: Session, storage: Storage, settings: Settings, user: User, record: WebnovelImport
 ) -> WebnovelImport:
-    """Move a running import forward by one lncrawl job; a no-op once it is ready or failed."""
-    if record.state != "running" or not record.job_id:
+    """Move a running import forward by one step: send it to lncrawl if it has no job yet, else
+    look at its job. A no-op once it is ready or failed."""
+    if record.state != "running":
         return record
     # One step at a time per import: the card polls every few seconds and a download can take
     # longer, so a second poll (or tab) would otherwise repeat the step.
@@ -567,10 +583,38 @@ def advance(
             return record
         _advancing.add(record.id)
     try:
+        # Another request may have moved it on between loading the record and getting here.
+        current = db.get(WebnovelImport, record.id, populate_existing=True)
+        if current is None or current.state != "running":
+            return record
         return _advance(db, storage, settings, user, record)
     finally:
         with _advancing_lock:
             _advancing.discard(record.id)
+
+
+def _still_running(db: Session, record: WebnovelImport) -> bool:
+    """False if it was canceled or removed while we were talking to lncrawl."""
+    with db.no_autoflush:
+        state = db.scalar(select(WebnovelImport.state).where(WebnovelImport.id == record.id))
+    return state == "running"
+
+
+def _submit(db: Session, record: WebnovelImport, client: WebnovelClient) -> None:
+    """Send a queued import (``start_refresh``, ``retry_import``) to lncrawl."""
+    try:
+        if record.novel_id:
+            job_id = client.submit_fetch_latest(record.novel_id)
+        else:
+            job_id = client.submit_fetch(record.source_url, full=record.stage != "link")
+    except WebnovelNoAnswer as exc:
+        # lncrawl may have taken the job: sending it again with every poll would pile them up.
+        raise WebnovelError(str(exc)) from exc
+    if not _still_running(db, record):
+        client.cancel_job(job_id)
+        return
+    record.job_id = job_id
+    db.commit()
 
 
 def _advance(
@@ -582,6 +626,9 @@ def _advance(
         return record
     try:
         with client:
+            if not record.job_id:
+                _submit(db, record, client)
+                return record
             job = client.job(record.job_id)
             if not job.done:
                 record.message = _running_message(record, job)
@@ -604,6 +651,8 @@ def _advance(
             else:
                 _ingest(db, storage, settings, user, record, client)
     except WebnovelUnavailable:
+        if not _still_running(db, record):
+            return record
         # A busy or briefly unreachable lncrawl: leave the import running and retry next poll,
         # rather than failing a crawl that lncrawl is finishing fine.
         lost = "Lost contact with the web-novel server; will retry."
@@ -615,7 +664,8 @@ def _advance(
             record.message = lost
             db.commit()
     except WebnovelError as exc:
-        _fail(db, record, str(exc))
+        if _still_running(db, record):
+            _fail(db, record, str(exc))
     return record
 
 

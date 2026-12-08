@@ -202,6 +202,18 @@ def test_set_progress_caps_values(admin_client: TestClient, data: dict, expected
         assert percentage == expected
 
 
+def test_chapter_list_numbers_chapters_like_the_dialog(admin_client: TestClient) -> None:
+    book_id = upload(admin_client, "c.epub", make_chapter_epub(chapters=4)).json()["id"]
+    page = admin_client.get(f"/books/{book_id}").text
+    assert f'hx-get="/books/{book_id}/chapters"' in page
+    rows = admin_client.get(f"/books/{book_id}/chapters").text
+    assert rows.count("data-chapter=") == 4
+    assert 'data-chapter="4"><span>Chapter 4</span>' in rows
+    # Front matter is left out, as in the numbering.
+    outline = Outline(4, ((0, "Cover"), (1, "Information"), (2, "Prologue"), (3, "Chapter 1")))
+    assert outline.chapter_titles == ["Prologue", "Chapter 1"]
+
+
 def test_progress_dialog_defaults_to_chapter_0_when_not_started(admin_client: TestClient) -> None:
     book_id = upload(admin_client, "c.epub", make_chapter_epub(chapters=4)).json()["id"]
     page = admin_client.get(f"/books/{book_id}").text

@@ -272,8 +272,7 @@ def test_refresh_replaces_the_file_with_new_chapters(
     fake = FakeClient(make_chapter_epub("Serial", chapters=6), {"job-latest": _done("job-latest")})
     _use(monkeypatch, fake)
     with app.state.sessionmaker() as db:
-        user = db.scalar(select(User))
-        webnovels.start_refresh(db, app.state.settings, user, db.get(WebnovelImport, rid))
+        webnovels.start_refresh(db, db.get(WebnovelImport, rid))
     record = _advance_to_done(configured_client, rid)
 
     assert record.state == "ready"
@@ -295,8 +294,7 @@ def test_refresh_with_no_new_chapters_is_not_a_failure(
     fake = FakeClient(epub, {"job-latest": _done("job-latest")})  # identical EPUB
     _use(monkeypatch, fake)
     with app.state.sessionmaker() as db:
-        user = db.scalar(select(User))
-        webnovels.start_refresh(db, app.state.settings, user, db.get(WebnovelImport, rid))
+        webnovels.start_refresh(db, db.get(WebnovelImport, rid))
     record = _advance_to_done(configured_client, rid)
     assert record.state == "ready"
     assert record.message == "No new chapters (3 chapters)."
@@ -722,3 +720,93 @@ def test_a_failed_crawl_logs_the_servers_error_apart_and_keeps_its_novel(
     # Trying again continues that novel instead of crawling it from the start.
     configured_client.post(f"/webnovels/{rid}/retry", follow_redirects=False)
     assert fake.submitted == [("fetch", URL), ("latest", "nv9")]
+
+
+# --- answering before lncrawl does ----------------------------------------------------------
+
+
+def test_the_buttons_answer_before_lncrawl_is_asked(
+    configured_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Queuing and canceling only touch the database; lncrawl hears of it in the background."""
+
+    def unreachable(cls: type, settings: Settings) -> None:
+        raise AssertionError("lncrawl was contacted")
+
+    _, rid = _linked_book(configured_client, "ready", "nv1")
+    with monkeypatch.context() as patch:
+        patch.setattr(webnovels.WebnovelClient, "from_settings", classmethod(unreachable))
+        with configured_client.app.state.sessionmaker() as db:
+            record = db.get(WebnovelImport, rid)
+            webnovels.start_refresh(db, record)
+            assert (record.state, record.stage, record.job_id) == ("running", "update", None)
+            assert webnovels.cancel_import(db, record) is None
+            webnovels.retry_import(db, record)
+            assert (record.state, record.job_id) == ("running", None)
+
+    # Never sent (say, a restart): the next poll does it.
+    fake = FakeClient(b"", {})
+    _use(monkeypatch, fake)
+    configured_client.post(f"/webnovels/{rid}/status")
+    assert fake.submitted == [("latest", "nv1")]
+
+
+def test_a_queued_fetch_is_sent_again_only_if_lncrawl_was_not_reached(
+    configured_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, rid = _linked_book(configured_client, "ready", "nv1")
+    fake = FakeClient(b"", {})
+    _use(monkeypatch, fake)
+    errors = [webnovels.WebnovelUnavailable("down"), webnovels.WebnovelNoAnswer("No answer.")]
+
+    def submit(novel_id: str) -> str:
+        raise errors.pop(0)
+
+    fake.submit_fetch_latest = submit  # type: ignore[method-assign]
+    configured_client.post(f"/webnovels/{rid}/refresh", follow_redirects=False)
+    with configured_client.app.state.sessionmaker() as db:
+        assert db.get(WebnovelImport, rid).state == "running"
+    configured_client.post(f"/webnovels/{rid}/status")
+    with configured_client.app.state.sessionmaker() as db:
+        record = db.get(WebnovelImport, rid)
+        assert (record.state, record.message) == ("failed", "No answer.")
+
+
+def test_canceling_while_the_fetch_is_being_sent(
+    configured_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, rid = _linked_book(configured_client, "ready", "nv1")
+    fake = FakeClient(b"", {})
+    _use(monkeypatch, fake)
+
+    def submit(novel_id: str) -> str:
+        with configured_client.app.state.sessionmaker() as db:
+            webnovels.cancel_import(db, db.get(WebnovelImport, rid))
+        return "job-late"
+
+    fake.submit_fetch_latest = submit  # type: ignore[method-assign]
+    configured_client.post(f"/webnovels/{rid}/refresh", follow_redirects=False)
+    assert fake.submitted == [("cancel", "job-late")]
+    with configured_client.app.state.sessionmaker() as db:
+        record = db.get(WebnovelImport, rid)
+        assert (record.state, record.job_id) == ("canceled", None)
+
+
+def test_the_book_page_follows_its_fetch(
+    configured_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    epub = make_chapter_epub("Serial", chapters=3)
+    rid = _import_one(configured_client, monkeypatch, epub)
+    with configured_client.app.state.sessionmaker() as db:
+        book_id = db.get(WebnovelImport, rid).book_id
+    fake = FakeClient(epub, {"job-latest": _running("job-latest", 40)})
+    _use(monkeypatch, fake)
+    page = configured_client.post(f"/webnovels/{rid}/refresh", data={"next": f"/books/{book_id}"})
+    assert "Fetching…" in page.text and f'hx-post="/webnovels/{rid}/status"' in page.text
+
+    status = f"/webnovels/{rid}/status"
+    assert configured_client.post(status, data={"view": "book"}).status_code == 204
+    fake.jobs["job-latest"] = _done("job-latest")
+    buttons = configured_client.post(status, data={"view": "book"}).text
+    assert "Check for new chapters" in buttons and "No new chapters (3 chapters)." in buttons
+    assert "hx-post" not in buttons

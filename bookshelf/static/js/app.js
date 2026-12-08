@@ -250,6 +250,38 @@
     update();
   }
 
+  /* ---------- Progress dialog: pick the chapter from a list ---------- */
+
+  // The list follows the number field: opening it or typing shows that chapter, clicking a
+  // chapter fills in its number.
+  const chapterList = $("#chapter-list");
+  if (chapterList) {
+    const field = $("#progress-chapter");
+    const toggle = $("[data-chapter-list]");
+    const showCurrent = () => {
+      $("[aria-current]", chapterList)?.removeAttribute("aria-current");
+      const current = $(`[data-chapter="${Number(field.value)}"]`, chapterList);
+      if (!current) return;
+      current.setAttribute("aria-current", "true");
+      // Not scrollIntoView: that would also scroll the dialog away from the field.
+      chapterList.scrollTop = current.offsetTop - (chapterList.clientHeight - current.offsetHeight) / 2;
+    };
+    toggle.addEventListener("click", () => {
+      chapterList.hidden = !chapterList.hidden;
+      toggle.setAttribute("aria-expanded", String(!chapterList.hidden));
+      showCurrent();
+    });
+    chapterList.addEventListener("htmx:afterSettle", showCurrent);
+    field.addEventListener("input", showCurrent);
+    chapterList.addEventListener("click", (event) => {
+      const chapter = event.target.closest("[data-chapter]");
+      if (!chapter) return;
+      field.value = chapter.dataset.chapter;
+      $("[aria-current]", chapterList)?.removeAttribute("aria-current");
+      chapter.setAttribute("aria-current", "true");
+    });
+  }
+
   async function copyText(text) {
     if (navigator.clipboard && window.isSecureContext) {
       return navigator.clipboard.writeText(text);

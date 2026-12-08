@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Annotated
 
-from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
 from ..deps import DB, AppSettings, AppStorage, CurrentUser
@@ -24,6 +24,14 @@ def _back(next_url: str) -> RedirectResponse:
     """Back to the book page the button was on (a path under /books/ only), else the tab."""
     ok = re.fullmatch(r"/books/\d+", next_url) is not None
     return RedirectResponse(next_url if ok else "/webnovels", status_code=303)
+
+
+def _send_later(request: Request, background: BackgroundTasks, import_id: int) -> None:
+    """Send a queued import to lncrawl once the page is on its way: lncrawl can take long."""
+    state = request.app.state
+    background.add_task(
+        webnovels.send_queued, state.sessionmaker, state.storage, state.settings, import_id
+    )
 
 
 def _configured(settings: AppSettings) -> bool:
@@ -80,12 +88,18 @@ def webnovel_status(
     storage: AppStorage,
     settings: AppSettings,
     import_id: int,
+    view: Annotated[str, Form()] = "card",
 ) -> Response:
-    """Advance one import and return its card (htmx polling target)."""
+    """Advance one import and return its card (htmx polling target), or with ``view=book`` the
+    book page's buttons once the fetch has ended."""
     record = webnovels.get_import(db, user, import_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Web novel not found.")
     webnovels.advance(db, storage, settings, user, record)
+    if view == "book":
+        if record.state == "running":
+            return Response(status_code=204)  # nothing to swap; keeps polling
+        return render(request, "partials/book_webnovel.html", webnovel=record, fetch_ended=True)
     return render(request, "partials/webnovel_card.html", item=record)
 
 
@@ -95,6 +109,7 @@ def refresh_webnovel(
     db: DB,
     user: CurrentUser,
     settings: AppSettings,
+    background: BackgroundTasks,
     import_id: int,
     next: Annotated[str, Form()] = "",
 ) -> Response:
@@ -102,9 +117,10 @@ def refresh_webnovel(
     if record is None:
         raise HTTPException(status_code=404, detail="Web novel not found.")
     try:
-        webnovels.start_refresh(db, settings, user, record)
+        webnovels.start_refresh(db, record)
     except webnovels.WebnovelError as exc:
         return _page(request, db, user, settings, error=str(exc), status_code=422)
+    _send_later(request, background, record.id)
     return _back(next)
 
 
@@ -114,6 +130,7 @@ def retry_webnovel(
     db: DB,
     user: CurrentUser,
     settings: AppSettings,
+    background: BackgroundTasks,
     import_id: int,
     next: Annotated[str, Form()] = "",
 ) -> Response:
@@ -121,9 +138,10 @@ def retry_webnovel(
     if record is None:
         raise HTTPException(status_code=404, detail="Web novel not found.")
     try:
-        webnovels.retry_import(db, settings, user, record)
+        webnovels.retry_import(db, record)
     except webnovels.WebnovelError as exc:
         return _page(request, db, user, settings, error=str(exc), status_code=422)
+    _send_later(request, background, record.id)
     return _back(next)
 
 
@@ -132,13 +150,15 @@ def cancel_webnovel(
     db: DB,
     user: CurrentUser,
     settings: AppSettings,
+    background: BackgroundTasks,
     import_id: int,
     next: Annotated[str, Form()] = "",
 ) -> Response:
     record = webnovels.get_import(db, user, import_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Web novel not found.")
-    webnovels.cancel_import(db, settings, user, record)
+    if job_id := webnovels.cancel_import(db, record):
+        background.add_task(webnovels.cancel_job, settings, job_id)
     return _back(next)
 
 

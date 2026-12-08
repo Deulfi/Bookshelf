@@ -79,6 +79,11 @@ class Outline:
     def chapter_total(self) -> int:
         return len(self.toc) - self.front_matter if self.toc else self.spine_length
 
+    @property
+    def chapter_titles(self) -> list[str]:
+        """Titles of the chapters, in the order they are numbered; empty without a TOC."""
+        return [title for _, title in self.toc[self.front_matter :]]
+
     def fraction_at(self, index: int, share: float = 0.0) -> float:
         """Share of the book before spine item ``index`` (plus ``share`` of that item)."""
         total = sum(self.spine_sizes)
