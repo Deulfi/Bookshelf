@@ -12,7 +12,7 @@ from ..deps import DB, AppStorage, CurrentUser
 from ..formats import READABLE_FORMATS
 from ..icons import reader_icons
 from ..models import Book, ReadingProgress, User
-from ..services import library, offline, progress, reader_config, reading_stats, tap_patterns
+from ..services import library, offline, reader_config, reading, tap_patterns
 from ..services.library import BookEntry
 from ..storage import Storage
 from ..templating import render, timestamp
@@ -114,10 +114,10 @@ def offline_page(request: Request, _user: CurrentUser) -> Response:
     return render(request, "offline.html")
 
 
-def _offline_book(entry: BookEntry, record: ReadingProgress | None) -> dict[str, Any]:
+def _offline_book(entry: BookEntry) -> dict[str, Any]:
     book = entry.book
     cover = f"/books/{book.id}/cover?v={timestamp(book.updated_at)}" if book.has_cover else None
-    return {**_reader_book(book), "cover": cover, "position": _position(record)}
+    return {**_reader_book(book), "cover": cover, "position": _position(entry.progress)}
 
 
 @router.get("/api/offline")
@@ -133,17 +133,14 @@ def offline_books(
         {
             "user": user.id,
             "fonts": reader_config.font_urls(storage),
-            "books": [
-                _offline_book(e, progress.get_progress(db, user.id, e.book.partial_md5))
-                for e in entries
-            ],
+            "books": [_offline_book(entry) for entry in entries],
         },
         headers={"Cache-Control": "no-store"},
     )
 
 
 class LateReadingBody(BaseModel):
-    """See ``offline.LateReading``."""
+    """See ``reading.LateReading``."""
 
     book_id: int
     document: str = Field(max_length=128)
@@ -171,7 +168,7 @@ def offline_reading(
     if body.user_id != user.id:  # someone else signed in on the device since
         return JSONResponse({"error": "Read by another user."}, status_code=409)
     added = [
-        offline.add_late_reading(db, storage, user, offline.LateReading(**item.model_dump()))
+        reading.add_late_reading(db, storage, user, reading.LateReading(**item.model_dump()))
         for item in body.items
     ]
     return JSONResponse({"added": sum(added)})
@@ -209,8 +206,7 @@ def _position(record: ReadingProgress | None) -> dict[str, Any]:
 @router.get("/api/books/{book_id}/position")
 def get_position(db: DB, user: CurrentUser, book_id: int) -> JSONResponse:
     """Saved reading position for the browser reader, if any."""
-    entry = _entry_or_404(db, user, book_id)
-    return JSONResponse(_position(progress.get_progress(db, user.id, entry.book.partial_md5)))
+    return JSONResponse(_position(_entry_or_404(db, user, book_id).progress))
 
 
 @router.put("/api/books/{book_id}/position")
@@ -221,29 +217,14 @@ def put_position(body: PositionBody, db: DB, user: CurrentUser, book_id: int) ->
     position = body.progress or body.cfi
     if not position:
         return JSONResponse({"error": "No position given."}, status_code=422)
-    before = progress.get_progress(db, user.id, entry.book.partial_md5)
-    previous_fraction = before.percentage if before is not None else None
-    previous_position = before.progress if before is not None else ""
-    record = progress.save_progress(
+    record = reading.add_reading(
         db,
-        user.id,
-        entry.book.partial_md5,
-        progress=position,
-        percentage=body.fraction,
+        entry,
+        position=position,
+        fraction=body.fraction,
+        seconds=body.seconds,
         device=body.device.strip() or "Web reader",
         device_id=body.device_id.strip(),
-    )
-    reading_stats.add_web_time(
-        db,
-        user.id,
-        entry.book.partial_md5,
-        body.seconds,
-        fraction=record.percentage,
-        previous_fraction=previous_fraction,
-        previous_position=previous_position,
-        device=record.device,
-        device_id=record.device_id,
-        position=record.progress,
     )
     return JSONResponse(_position(record))
 

@@ -11,7 +11,7 @@ from sqlalchemy import select
 from bookshelf.models import Book, ReadingProgress, ReadingSession, User, WebReadingTime
 from bookshelf.security import md5_hex
 from bookshelf.services import library
-from bookshelf.services.reading_stats import add_web_time
+from bookshelf.services.reading_log import add_time
 
 from .conftest import ADMIN, make_chapter_epub, make_epub, upload
 
@@ -40,7 +40,7 @@ def _read_old_version(client: TestClient, book: Book) -> None:
     assert client.put("/syncs/progress", json=body, headers=SYNC).status_code == 200
     with client.app.state.sessionmaker() as db:
         user_id = db.scalar(select(User.id))
-        add_web_time(db, user_id, book.partial_md5, 300, 1_800_000_000, fraction=0.6)
+        add_time(db, user_id, book.partial_md5, 300, 1_800_000_000, fraction=0.6)
 
 
 def test_replace_keeps_the_book_and_moves_progress_and_time(admin_client: TestClient) -> None:

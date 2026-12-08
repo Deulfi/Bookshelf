@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from ..deps import DB, AppSettings, AppStorage, CurrentUser
 from ..formats import READABLE_FORMATS
 from ..models import Book, User
-from ..services import chapters, library, progress, reading_stats, webnovels
+from ..services import chapters, library, progress, reading_log, reading_stats, webnovels
 from ..services.library import BookEntry
 from ..services.metadata.base import MAX_COVER_BYTES as MAX_COVER_UPLOAD_BYTES
 from ..services.metadata.base import parse_float
@@ -180,24 +180,14 @@ def _render_book(
     link_error: str | None = None,
     sessions_page: int = 1,
 ) -> Response:
-    stats = reading_stats.book_stats(
-        reading_stats.statistics_path(storage, user.id),
-        entry.book.partial_md5,
-        db=db,
-        user_id=user.id,
-    )
+    stats = reading_stats.book_stats(db, storage, entry.book)
     seconds_left = None
     if stats and entry.status == "reading":
         seconds_left = stats.seconds_left(entry.progress.percentage)
     outline = chapters.outline_of(storage, entry.book)
-    if outline is not None and entry.book.spine_length != outline.spine_length:
-        entry.book.spine_length = outline.spine_length  # backfill / keep fresh for "finished"
-        db.commit()
     chapter = None
     if entry.progress is not None and outline is not None:
-        index = chapters.spine_index(entry.progress.progress)
-        if index is not None and index >= 0:
-            chapter = chapters.chapter_in(outline, index, entry.progress.progress)
+        chapter = outline.chapter_at(entry.progress.progress)
     return render(
         request,
         "book.html",
@@ -210,7 +200,7 @@ def _render_book(
         seconds_left=seconds_left,
         chapter=chapter,
         chapter_total=outline.chapter_total if outline else None,
-        chapter_kind="Chapter" if outline and outline.toc else "Section",
+        chapter_kind=outline.chapter_kind if outline else "Section",
         series=library.series_books(db, user, entry.book),
         webnovel=webnovels.for_book(db, user, entry.book.id),
         error=error,
@@ -240,11 +230,10 @@ def _sessions(
         saved = request.cookies.get(SESSION_SIZE_COOKIE, "")
         per_page = next((n for n in SESSION_PAGE_SIZES if str(n) == saved), SESSION_PAGE_SIZES[0])
     result = reading_stats.book_sessions(
-        reading_stats.statistics_path(storage, user.id),
-        book.partial_md5,
+        db,
+        storage,
+        book,
         request.app.state.settings.tzinfo,
-        db=db,
-        user_id=user.id,
         page=page,
         per_page=per_page,
         outline=chapters.outline_of(storage, book),
@@ -303,7 +292,7 @@ def delete_session(
 ) -> Response:
     """Delete a web reader session (and its time in the statistics)."""
     book = _entry_or_404(db, user, book_id).book
-    if not reading_stats.delete_web_session(db, user.id, book.partial_md5, session_id):
+    if not reading_log.delete_session(db, user.id, book.partial_md5, session_id):
         raise HTTPException(status_code=404, detail="Session not found.")
     return RedirectResponse(
         f"/books/{book_id}?sessions_page={page}#sessions-title", status_code=303
@@ -358,7 +347,7 @@ def set_progress(
 def delete_progress(db: DB, user: CurrentUser, book_id: int) -> Response:
     """Forget the reading progress (the book becomes unread)."""
     entry = _entry_or_404(db, user, book_id)
-    progress.delete_progress(db, user.id, entry.book.partial_md5)
+    progress.delete_book_progress(db, entry.book)
     return RedirectResponse(f"/books/{book_id}", status_code=303)
 
 
@@ -440,14 +429,13 @@ def link_book_source(
     db: DB,
     user: CurrentUser,
     storage: AppStorage,
-    settings: AppSettings,
     book_id: int,
     url: Annotated[str, Form()] = "",
 ) -> Response:
     """Link an existing book to a web-novel source (book page, "Link web source")."""
     entry = _entry_or_404(db, user, book_id)
     try:
-        webnovels.link_book(db, settings, user, entry.book, url)
+        request.app.state.webnovels.link(db, user, entry.book, url)
     except webnovels.WebnovelError as exc:
         return _render_book(request, db, storage, user, entry, link_error=str(exc))
     return RedirectResponse("/webnovels", status_code=303)

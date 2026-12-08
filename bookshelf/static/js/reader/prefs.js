@@ -1,42 +1,29 @@
 // The values chosen in the settings panel. Source order: control defaults, then the user's
 // server-side preferences, then local edits that have not reached the server yet.
 import { allControls, controlDefaults, normalizeValue, warn } from './config.js'
+import { forgetUnsavedPrefs, keepUnsavedPrefs, unsavedPrefs } from './unsynced.js'
 
-const CACHE_KEY = 'bookshelf-reader-prefs'
 const SAVE_DELAY = 800
-
-function readCache() {
-    try {
-        return JSON.parse(localStorage.getItem(CACHE_KEY)) ?? null
-    } catch {
-        return null
-    }
-}
-
-function writeCache(values, pending) {
-    try {
-        localStorage.setItem(CACHE_KEY, JSON.stringify({ values, pending }))
-    } catch {
-        // storage full or blocked: the server copy still applies
-    }
-}
 
 export class Prefs extends EventTarget {
     #config
     #url
     #controls
+    #userId
+    #dirty // changed here and not saved yet
     #timer = null
     values
 
-    constructor({ config, serverPrefs, url }) {
+    constructor({ config, userId, serverPrefs, url }) {
         super()
+        this.#userId = userId
         this.#config = config
         this.#url = url
         this.#controls = new Map(allControls(config).map(c => [c.key, c]))
-        const cache = readCache()
-        const local = cache?.pending ? cache.values : {}
-        this.values = this.#normalize({ ...controlDefaults(config), ...serverPrefs, ...local })
-        if (cache?.pending) this.#scheduleSave()
+        const unsaved = unsavedPrefs(userId)
+        this.values = this.#normalize({ ...controlDefaults(config), ...serverPrefs, ...unsaved })
+        this.#dirty = Boolean(unsaved)
+        if (unsaved) this.#scheduleSave()
     }
 
     #normalize(values) {
@@ -68,7 +55,8 @@ export class Prefs extends EventTarget {
     }
 
     #changed(keys) {
-        writeCache(this.values, true)
+        this.#dirty = true
+        keepUnsavedPrefs(this.#userId, this.values)
         this.#scheduleSave()
         this.dispatchEvent(new CustomEvent('change', { detail: { keys } }))
     }
@@ -78,8 +66,11 @@ export class Prefs extends EventTarget {
         this.#timer = setTimeout(() => this.flush(), SAVE_DELAY)
     }
 
+    /** Save what was changed here. Without changes nothing is sent: this page's values may be
+     *  older than what another device saved since. */
     async flush() {
         clearTimeout(this.#timer)
+        if (!this.#dirty) return
         const values = this.values
         try {
             const res = await fetch(this.#url, {
@@ -89,11 +80,10 @@ export class Prefs extends EventTarget {
                 keepalive: true,
             })
             if (!res.ok) throw new Error(`HTTP ${res.status}`)
-            if (values === this.values) {
-                const changed = readCache()?.pending
-                writeCache(values, false)
-                if (changed) this.dispatchEvent(new Event('saved'))
-            }
+            if (values !== this.values || !this.#dirty) return
+            this.#dirty = false
+            forgetUnsavedPrefs(this.#userId)
+            this.dispatchEvent(new Event('saved'))
         } catch (error) {
             warn('could not save preferences, keeping them locally', error)
         }

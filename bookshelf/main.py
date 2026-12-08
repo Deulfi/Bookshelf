@@ -33,8 +33,10 @@ from .routers import (
     webdav,
     webnovels,
 )
+from .services.lncrawl import WebnovelClient
 from .services.renaming import Renamer
 from .services.scanner import LibraryScanner
+from .services.webnovels import WebnovelImports
 from .storage import Storage
 from .templating import render
 from .throttle import LoginThrottle
@@ -168,6 +170,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     scanner = LibraryScanner(app.state.sessionmaker, storage, settings.data_dir / "scan.json")
     app.state.scanner = scanner
     app.state.renamer = Renamer(app.state.sessionmaker, storage, scanner.lock)
+    app.state.webnovels = WebnovelImports(
+        app.state.sessionmaker,
+        storage,
+        WebnovelClient.from_settings(settings),
+        max_bytes=settings.max_upload_bytes,
+    )
     scanner.start()  # scans once now, then on the interval chosen in the settings
     return app
 

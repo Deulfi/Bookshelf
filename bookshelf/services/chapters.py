@@ -22,12 +22,11 @@ from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
 from ..models import Book
+from ..positions import is_xpointer, spine_index
 from ..storage import Storage
 from .metadata.base import read_member
 from .metadata.epub import NS, _package_path
 
-_XPOINTER = re.compile(r"^/body/DocFragment\[(\d+)\]")
-_CFI = re.compile(r"^epubcfi\(/6/(\d+)")
 _NCX = "{http://www.daisy.org/z3986/2005/ncx/}"
 _NCX_TYPE = "application/x-dtbncx+xml"
 _XHTML = "{http://www.w3.org/1999/xhtml}"
@@ -78,6 +77,28 @@ class Outline:
     @property
     def chapter_total(self) -> int:
         return len(self.toc) - self.front_matter if self.toc else self.spine_length
+
+    @property
+    def chapter_kind(self) -> str:
+        """What is counted: chapters, or "Section" (spine items) without a table of contents."""
+        return "Chapter" if self.toc else "Section"
+
+    def chapter_at(
+        self, position: str | None = None, fraction: float | None = None
+    ) -> Chapter | None:
+        """The chapter at a sync position, or without one, at ``fraction`` of the book. None
+        before the first chapter and for positions that don't name a place in this book."""
+        if position:
+            index = spine_index(position)
+        elif fraction is not None:
+            # Only read the chapter's file when the table of contents points inside it.
+            fraction = min(max(fraction, 0.0), 1.0)
+            index = self.index_at(fraction)
+            if _has_anchors(self, index):
+                position = position_at(self, fraction)
+        else:
+            index = None
+        return None if index is None else _chapter_in(self, index, position)
 
     @property
     def chapter_titles(self) -> list[str]:
@@ -174,18 +195,6 @@ class Chapter:
     number: int  # 1-based
     total: int
     title: str | None  # None when the book has no usable table of contents
-    kind: str = "Chapter"  # "Section" when counting spine items
-
-
-def spine_index(progress: str | None) -> int | None:
-    """0-based spine item of a sync position, or None for other position formats."""
-    if not progress:
-        return None
-    if match := _XPOINTER.match(progress):
-        return int(match.group(1)) - 1
-    if match := _CFI.match(progress):
-        return int(match.group(1)) // 2 - 1
-    return None
 
 
 def outline_of(storage: Storage, book: Book) -> Outline | None:
@@ -206,21 +215,13 @@ def outline_of_path(path: Path) -> Outline | None:
     return outline if outline.spine_length else None
 
 
-def chapter_at(storage: Storage, book: Book, progress: str | None) -> Chapter | None:
-    index = spine_index(progress)
-    if index is None or index < 0:
-        return None
-    outline = outline_of(storage, book)
-    return chapter_in(outline, index, progress) if outline else None
-
-
 def xpointer(index: int, path: str = "") -> str:
     """KOReader XPointer for the start of spine item ``index`` (or a block inside it)."""
     return f"/body/DocFragment[{index + 1}]/body" + (f"/{path}" if path else "")
 
 
 def chapter_start(outline: Outline, number: int) -> int:
-    """Spine item where chapter ``number`` (1-based, as counted by ``chapter_in``) starts."""
+    """Spine item where chapter ``number`` (1-based, see ``Outline.chapter_at``) starts."""
     if outline.toc:
         return outline.toc[number - 1 + outline.front_matter][0]
     return number - 1
@@ -251,10 +252,10 @@ def fraction_of(outline: Outline, progress: str | None) -> float | None:
     """Book fraction (0–1) at a KOReader XPointer, or None for other position formats and
     positions past the end of the book. Used when a book's file is replaced: the position
     still fits the new file, but the percentage saved with it was measured on the old one."""
-    if not progress or not _XPOINTER.match(progress):
+    if not progress or not is_xpointer(progress):
         return None
     index = spine_index(progress)
-    if index is None or index < 0 or index >= outline.spine_length:
+    if index is None or index >= outline.spine_length:
         return None
     path = progress.split("]/body", 1)[1] if "]/body" in progress else ""
     section = outline.section(index) if path.strip("/") else None
@@ -263,11 +264,11 @@ def fraction_of(outline: Outline, progress: str | None) -> float | None:
     return min(1.0, max(0.0, outline.fraction_at(index, share)))
 
 
-def chapter_in(outline: Outline, index: int, progress: str | None = None) -> Chapter | None:
+def _chapter_in(outline: Outline, index: int, progress: str | None = None) -> Chapter | None:
     if index >= outline.spine_length:
         return None
     if not outline.toc:
-        return Chapter(index + 1, outline.spine_length, None, "Section")
+        return Chapter(index + 1, outline.spine_length, None)
     here = _order_in(outline, index, progress)
     # Several entries can point into one file (anchors). With a position inside the file, the
     # last entry whose anchor is at or before it wins; without one, the file's first entry.
@@ -291,15 +292,6 @@ def chapter_in(outline: Outline, index: int, progress: str | None = None) -> Cha
     if number <= skip:
         return None  # before the first chapter (cover, title page, contents)
     return Chapter(number - skip, len(outline.toc) - skip, outline.toc[number - 1][1])
-
-
-def chapter_at_fraction(outline: Outline, fraction: float) -> Chapter | None:
-    """The chapter at ``fraction`` of the book. Only reads the chapter's file when the table of
-    contents has entries pointing inside it."""
-    index = outline.index_at(fraction)
-    if _has_anchors(outline, index):
-        return chapter_in(outline, index, position_at(outline, fraction))
-    return chapter_in(outline, index)
 
 
 def _has_anchors(outline: Outline, index: int) -> bool:

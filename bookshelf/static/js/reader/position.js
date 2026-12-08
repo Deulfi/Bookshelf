@@ -6,14 +6,13 @@
 // most MAX_PAGE_TIME each (like KOReader's default), and nothing while the tab is hidden.
 import { deviceName } from './device.js'
 import { savedBook } from './offline.js'
-import * as outbox from './outbox.js'
+import { forgetPosition, keepPosition, localPosition, report } from './unsynced.js'
 
 const REMOTE_DELAY = 5000
 const MAX_PAGE_TIME = 120_000
 // Away from home the server often doesn't refuse a request, it just never answers.
 const READ_TIMEOUT = 4000
 const OFFLINE_READ_TIMEOUT = 1500 // when the page itself already came from this device
-const SEND_TIMEOUT = 10_000
 const DEVICE_KEY = 'bookshelf-reader-device'
 
 /** A stable id for this browser, so other devices' updates can be told from our own. */
@@ -31,17 +30,18 @@ export function deviceId() {
 }
 
 /**
- * Local record: { progress, cfi, fraction, time, synced } where progress is what was (or will
- * be) sent to the server, time is when this browser was last at that position (ms) and synced
- * says the server received it.
+ * Where the reader is in this book, and how long it has been reading. Nothing counts until
+ * `begin`: while a book opens, foliate also reports places on the way (the chapter's top).
+ *
+ * Local record: see `localPosition` in unsynced.js.
  * Remote record: { progress, percentage, device, device_id, timestamp (s) } or null.
  */
 export class Position {
-    #url
-    #key
     #book
     #userId
     #offline
+    #opening = true
+    #opened = null // where the book opened
     #reported = null // the last record sent: where the next stretch of reading starts
     #device
     #timer = null
@@ -54,9 +54,6 @@ export class Position {
         this.#book = book
         this.#userId = userId
         this.#offline = offline
-        this.#url = book.positionUrl
-        // Keyed by the book's content hash, not its id: ids are reused after a database reset.
-        this.#key = outbox.positionKey(book.document)
         this.#device = deviceId()
     }
 
@@ -65,15 +62,7 @@ export class Position {
     }
 
     local() {
-        try {
-            const raw = localStorage.getItem(this.#key)
-            if (!raw) return null
-            if (!raw.startsWith('{')) return null // pre-sync format (a bare CFI): let the server decide
-            const record = JSON.parse(raw)
-            return record?.cfi || record?.progress ? record : null
-        } catch {
-            return null
-        }
+        return localPosition(this.#userId, this.#book.document)
     }
 
     /** The server record, null if there is none. If the server can't be reached: the record it
@@ -81,7 +70,7 @@ export class Position {
     async remote() {
         try {
             const timeout = this.#offline ? OFFLINE_READ_TIMEOUT : READ_TIMEOUT
-            const res = await fetch(this.#url, {
+            const res = await fetch(this.#book.positionUrl, {
                 cache: 'no-store', signal: AbortSignal.timeout(timeout),
             })
             if (!res.ok) throw new Error(res.statusText)
@@ -98,6 +87,10 @@ export class Position {
     /** Remember a location; sent to the server after a pause in reading. */
     update(location) {
         if (!location?.cfi) return
+        if (this.#opening) {
+            this.#opened = location
+            return
+        }
         this.#tick()
         const record = {
             progress: location.xpointer || location.cfi,
@@ -105,11 +98,7 @@ export class Position {
             fraction: location.fraction ?? 0,
             time: Date.now(),
         }
-        try {
-            localStorage.setItem(this.#key, JSON.stringify(record))
-        } catch {
-            // ignore: the server copy is the primary one
-        }
+        keepPosition(this.#userId, this.#book.document, record) // the server copy is the main one
         this.#pending = record
         this.#last = record
         this.#reported ??= record
@@ -117,20 +106,22 @@ export class Position {
         this.#timer = setTimeout(() => this.flush(), REMOTE_DELAY)
     }
 
-    /** The book is open at its place. While opening, foliate also reports the chapter's top. */
+    /** The book is open at its place: reading starts here. */
     begin() {
-        this.#reported = this.#last
+        this.#opening = false
+        this.update(this.#opened)
     }
 
-    /** Stop counting reading time (the tab is hidden or closed). */
-    pause() {
+    /** The tab is hidden or closed: stop counting reading time and send what there is. */
+    leave() {
         this.#tick()
         this.#activeSince = null
+        return this.flush()
     }
 
     /** Count reading time again (the tab is shown again). */
     resume() {
-        this.#activeSince ??= Date.now()
+        if (!this.#opening) this.#activeSince ??= Date.now()
     }
 
     #tick() {
@@ -147,21 +138,7 @@ export class Position {
         this.#reported = null
         this.#seconds = 0
         clearTimeout(this.#timer)
-        try {
-            localStorage.removeItem(this.#key)
-        } catch {
-            // nothing to clear
-        }
-    }
-
-    #markSynced(record) {
-        try {
-            const stored = this.local()
-            if (stored?.time === record.time)
-                localStorage.setItem(this.#key, JSON.stringify({ ...stored, synced: true }))
-        } catch {
-            // the flag only matters after a reset on the server
-        }
+        forgetPosition(this.#userId, this.#book.document)
     }
 
     async flush() {
@@ -175,8 +152,12 @@ export class Position {
         const start = this.#reported ?? record
         this.#reported = record
         const ended = Math.floor(Date.now() / 1000)
-        const sendLater = () => {
-            const kept = outbox.add(this.#userId, {
+        const done = await report({
+            user: this.#userId,
+            url: this.#book.positionUrl,
+            offline: this.#offline,
+            time: record.time,
+            item: {
                 book_id: this.#book.id,
                 document: this.#book.document,
                 title: this.#book.title,
@@ -188,36 +169,11 @@ export class Position {
                 ended,
                 device: deviceName(),
                 device_id: this.#device,
-            }, record.time)
-            if (kept) return
-            this.#pending ??= record // no storage: retry with the next update
-            this.#seconds += seconds
-        }
-        // No connection (the app may be closed before a request fails), or earlier reading first.
-        if (this.#offline || outbox.waiting(this.#userId)) {
-            sendLater()
-            await outbox.send()
-            return
-        }
-        try {
-            const res = await fetch(this.#url, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    progress: record.progress,
-                    fraction: record.fraction,
-                    device: deviceName(),
-                    device_id: this.#device,
-                    seconds,
-                }),
-                keepalive: true,
-                signal: AbortSignal.timeout(SEND_TIMEOUT),
-            })
-            if (!res.ok) throw new Error(res.statusText)
-            this.#markSynced(record)
-        } catch {
-            sendLater()
-        }
+            },
+        })
+        if (done) return
+        this.#pending ??= record // no storage: retry with the next update
+        this.#seconds += seconds
     }
 }
 

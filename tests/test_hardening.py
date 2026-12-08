@@ -16,8 +16,8 @@ from bookshelf.routers import library as library_router
 from bookshelf.security import md5_hex
 from bookshelf.services import chapters, webnovels
 from bookshelf.services.files import FileStore, PreconditionFailed
+from bookshelf.services.lncrawl import Artifact, Job, WebnovelClient, WebnovelError
 from bookshelf.services.metadata.base import read_member
-from bookshelf.services.webnovels import Artifact, WebnovelClient, WebnovelError
 
 from .conftest import ADMIN, make_epub, upload
 
@@ -185,7 +185,7 @@ def test_unexpected_lncrawl_replies_become_webnovel_errors() -> None:
 
 
 def test_job_with_garbage_progress_parses() -> None:
-    job = webnovels.Job.from_json({"id": "j", "status": 1, "progress": "n/a"})
+    job = Job.from_json({"id": "j", "status": 1, "progress": "n/a"})
     assert job.progress == 0
 
 

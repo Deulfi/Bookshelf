@@ -10,15 +10,11 @@ from zoneinfo import ZoneInfo
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from bookshelf.models import User, WebReadingTime
+from bookshelf.models import Book, User, WebReadingTime
 from bookshelf.security import md5_hex
-from bookshelf.services.reading_stats import (
-    MAX_WEB_SECONDS,
-    CalendarDay,
-    book_stats,
-    build_calendar,
-    load_stats,
-)
+from bookshelf.services import koreader_stats
+from bookshelf.services.reading_log import MAX_SECONDS, SESSION_GAP, add_time
+from bookshelf.services.reading_stats import CalendarDay, book_stats, build_calendar, load_stats
 
 from .conftest import ADMIN, make_epub, upload
 from .koreader_stats import make_statistics_db
@@ -30,8 +26,19 @@ def ts(year: int, month: int, day: int, hour: int = 12, minute: int = 0) -> int:
     return int(datetime(year, month, day, hour, minute, tzinfo=UTC).timestamp())
 
 
-def test_load_stats_totals_streak_and_timezone(tmp_path: Path) -> None:
-    path = tmp_path / "statistics.sqlite3"
+def _statistics_file(client: TestClient, user_id: int) -> Path:
+    path = koreader_stats.path_for(client.app.state.storage, user_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _load(client: TestClient, user_id: int, tz: ZoneInfo, today: date | None = None):
+    with client.app.state.sessionmaker() as db:
+        return load_stats(db, client.app.state.storage, user_id, tz, today)
+
+
+def test_load_stats_totals_streak_and_timezone(client: TestClient) -> None:
+    path = _statistics_file(client, 1)
     make_statistics_db(
         path,
         [
@@ -51,7 +58,7 @@ def test_load_stats_totals_streak_and_timezone(tmp_path: Path) -> None:
             }
         ],
     )
-    stats = load_stats(path, BERLIN, today=date(2026, 10, 12))
+    stats = _load(client, 1, BERLIN, today=date(2026, 10, 12))
     assert stats is not None
     assert stats.total_seconds == 600 + 1200 + 300 + 60 + 120
     assert stats.year_seconds == 600 + 1200 + 300 + 60
@@ -66,13 +73,13 @@ def test_load_stats_totals_streak_and_timezone(tmp_path: Path) -> None:
     assert days[date(2026, 10, 9)] == 60
 
 
-def test_streak_continues_from_yesterday(tmp_path: Path) -> None:
-    path = tmp_path / "statistics.sqlite3"
+def test_streak_continues_from_yesterday(client: TestClient) -> None:
+    path = _statistics_file(client, 1)
     make_statistics_db(
         path,
         [{"title": "X", "reads": [(ts(2026, 10, 11), 1, 60), (ts(2026, 10, 10), 2, 60)]}],
     )
-    assert load_stats(path, ZoneInfo("UTC"), today=date(2026, 10, 12)).streak_days == 2
+    assert _load(client, 1, ZoneInfo("UTC"), today=date(2026, 10, 12)).streak_days == 2
 
 
 def test_calendar_shape_and_levels() -> None:
@@ -93,10 +100,10 @@ def test_calendar_shape_and_levels() -> None:
     ]
 
 
-def test_corrupt_file_is_ignored(tmp_path: Path) -> None:
-    path = tmp_path / "statistics.sqlite3"
+def test_corrupt_file_is_ignored(client: TestClient) -> None:
+    path = _statistics_file(client, 1)
     path.write_bytes(b"this is not a database")
-    assert load_stats(path, ZoneInfo("UTC")) is None
+    assert _load(client, 1, ZoneInfo("UTC")) is None
 
 
 def test_stats_page_and_book_page(admin_client: TestClient, tmp_path: Path) -> None:
@@ -176,11 +183,11 @@ def test_web_time_is_recorded_per_hour_and_clamped(admin_client: TestClient) -> 
     with admin_client.app.state.sessionmaker() as db:
         rows = db.scalars(select(WebReadingTime)).all()
     assert len(rows) == 1
-    assert rows[0].seconds == 30 + 45 + MAX_WEB_SECONDS
+    assert rows[0].seconds == 30 + 45 + MAX_SECONDS
     assert rows[0].last_read > 0
 
 
-def test_web_time_only(admin_client: TestClient, tmp_path: Path) -> None:
+def test_web_time_only(admin_client: TestClient) -> None:
     book_id = upload(admin_client, "a.epub", make_epub(title="Dracula")).json()["id"]
     _put_position(admin_client, book_id, 25 * 60)
 
@@ -196,17 +203,15 @@ def test_web_time_only(admin_client: TestClient, tmp_path: Path) -> None:
     assert " left" not in book_page.split("reading-time")[1][:200]  # no pages, no estimate
 
     # Another user sees none of it.
-    with admin_client.app.state.sessionmaker() as db:
-        stats = load_stats(tmp_path / "missing", ZoneInfo("UTC"), db=db, user_id=999)
-    assert stats is None
+    assert _load(admin_client, 999, ZoneInfo("UTC")) is None
 
 
-def test_web_time_merges_with_koreader(admin_client: TestClient, tmp_path: Path) -> None:
+def test_web_time_merges_with_koreader(admin_client: TestClient) -> None:
     book_id = upload(admin_client, "a.epub", make_epub(title="Dracula")).json()["id"]
     page = admin_client.get(f"/books/{book_id}").text
     md5 = page.split('KOReader document ID</dt><dd class="mono">')[1][:32]
     now = int(datetime.now(UTC).timestamp())
-    path = tmp_path / "statistics.sqlite3"
+    path = _statistics_file(admin_client, _admin_id(admin_client))
     make_statistics_db(
         path,
         [
@@ -222,9 +227,9 @@ def test_web_time_merges_with_koreader(admin_client: TestClient, tmp_path: Path)
     _put_position(admin_client, book_id, 20 * 60)
 
     with admin_client.app.state.sessionmaker() as db:
-        user_id = _admin_id(admin_client)
-        stats = load_stats(path, ZoneInfo("UTC"), db=db, user_id=user_id)
-        book = book_stats(path, md5, db=db, user_id=user_id)
+        storage = admin_client.app.state.storage
+        stats = load_stats(db, storage, _admin_id(admin_client), ZoneInfo("UTC"))
+        book = book_stats(db, storage, db.get(Book, book_id))
     assert stats.total_seconds == 10 * 60 + 300 + 20 * 60
     assert stats.pages_read == 11  # pages come from KOReader only
     assert [b.title for b in stats.books] == ["Dracula", "Other"]  # one row per book, newest first
@@ -233,16 +238,12 @@ def test_web_time_merges_with_koreader(admin_client: TestClient, tmp_path: Path)
     assert book.seconds == 30 * 60
     assert book.seconds_left(0.5) == 60 * 50  # KOReader's 60 s/page, web time left out
 
-    # Without a database the KOReader numbers are unchanged.
-    assert load_stats(path, ZoneInfo("UTC")).total_seconds == 10 * 60 + 300
-
 
 # --- Reading sessions --------------------------------------------------------------------------
 
 
 def test_web_reader_sessions(admin_client: TestClient) -> None:
     from bookshelf.models import ReadingSession
-    from bookshelf.services.reading_stats import SESSION_GAP, add_web_time
 
     book_id = upload(admin_client, "a.epub", make_epub(title="Dracula")).json()["id"]
     page = admin_client.get(f"/books/{book_id}").text
@@ -251,13 +252,13 @@ def test_web_reader_sessions(admin_client: TestClient) -> None:
     user_id = _admin_id(admin_client)
     t0 = 1_800_000_000
     with admin_client.app.state.sessionmaker() as db:
-        add_web_time(db, user_id, md5, 60, t0, fraction=0.12, previous_fraction=0.10, device_id="a")
-        add_web_time(
+        add_time(db, user_id, md5, 60, t0, fraction=0.12, previous_fraction=0.10, device_id="a")
+        add_time(
             db, user_id, md5, 60, t0 + 120, fraction=0.15, previous_fraction=0.12, device_id="a"
         )
         # a long pause, then another sitting; another browser has its own session
-        add_web_time(db, user_id, md5, 30, t0 + 120 + SESSION_GAP + 1, fraction=0.2, device_id="a")
-        add_web_time(
+        add_time(db, user_id, md5, 30, t0 + 120 + SESSION_GAP + 1, fraction=0.2, device_id="a")
+        add_time(
             db, user_id, md5, 45, t0 + 200, fraction=0.5, previous_fraction=0.15, device_id="b"
         )
         rows = db.scalars(select(ReadingSession).order_by(ReadingSession.id)).all()
@@ -455,14 +456,12 @@ def test_a_session_inside_one_chapter_names_just_that_chapter(admin_client: Test
 def test_sessions_without_a_position_use_the_fraction_for_chapters(
     admin_client: TestClient,
 ) -> None:
-    from bookshelf.services.reading_stats import add_web_time
-
     from .conftest import make_chapter_epub
 
     book_id = upload(admin_client, "c.epub", make_chapter_epub("Serial", chapters=4)).json()["id"]
     page = admin_client.get(f"/books/{book_id}").text
     md5 = page.split('KOReader document ID</dt><dd class="mono">')[1][:32]
     with admin_client.app.state.sessionmaker() as db:  # like sessions saved before positions
-        add_web_time(db, _admin_id(admin_client), md5, 60, 1_800_000_000, fraction=0.9)
+        add_time(db, _admin_id(admin_client), md5, 60, 1_800_000_000, fraction=0.9)
     page = admin_client.get(f"/books/{book_id}").text
     assert "Ch. 4 ·" in page

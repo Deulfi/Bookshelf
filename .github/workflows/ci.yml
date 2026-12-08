@@ -30,6 +30,10 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: pytest
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test "tests/js/*.test.mjs"
 
   docker:
     runs-on: ubuntu-latest

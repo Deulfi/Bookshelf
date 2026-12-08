@@ -10,6 +10,7 @@ pip install -e ".[dev]"                                   # set up (inside a ven
 BOOKSHELF_DATA_DIR=./data-dev python -m bookshelf serve --port 8765 --reload
 python scripts/dev_seed.py --url http://localhost:8765    # demo data (demo / demo1234)
 pytest                                                    # tests (fast, isolated tmp data dirs)
+node --test "tests/js/*.test.mjs"                         # tests of the reader's JS (no packages)
 ruff check . && ruff format .                             # lint + format (CI enforces both)
 alembic revision --autogenerate -m "describe change"      # after changing models.py
 docker build -t ghcr.io/deulfi/bookshelf:latest . && docker compose up -d   # local image on :8080
@@ -23,6 +24,7 @@ bookshelf/
                      create_server() is what `serve` runs (proxy headers, keeps the peer IP)
   config.py          Settings dataclass, read from BOOKSHELF_* environment variables
   db.py              engine, Base, utcnow(), run_migrations() (Alembic runs on startup)
+  positions.py       the one parser of sync positions (also SQLite's spine_index())
   models.py          User, AuthSession, Book, ReadingProgress, ReaderProfile, WebReadingTime,
                      ReadingSession (web reader and Readest sittings for the book page's
                      session log), PageStatEvent (Readest page views, kept for dedupe)
@@ -41,10 +43,14 @@ bookshelf/
   routers/           thin HTTP layer: auth, library, reader, stats, account, admin, kosync,
                      bookorbit (Readest's stats push), opds, webdav, renaming
   services/          business logic, no HTTP: library, users, sessions (logins), progress (sync
-                     record, manual progress), scanner (library folder scans), covers,
-                     hashing, files (WebDAV store), reading_stats (KOReader + web reader stats),
+                     records of a device or a book, manual progress), reading (what the web reader
+                     reports, live or late), scanner (library folder scans), covers,
+                     hashing, files (WebDAV store), reading_log (time and sittings of the web reader
+                     and Readest; the only user of those tables), koreader_stats (KOReader's
+                     file), reading_stats (merges both for the pages),
                      reader_config (web reader config layers and preferences),
-                     offline (books the installed app keeps, reading reported late),
+                     offline (books the installed app keeps),
+                     lncrawl (client for the web novel server), webnovels (imports through it),
                      chapters (chapter of a sync position, for book pages)
                      naming (file naming patterns: where a book's file goes),
                      renaming (moves existing books to the pattern; holds the scan lock)
@@ -95,8 +101,10 @@ scripts/dev_seed.py  demo data for local development
   per process, so restart the dev server after editing JS or CSS.
 - **Offline app.** `static/sw.js` keeps books for the installed app (PWA) and answers page loads
   when the server is unreachable; `/offline/read` is the reader page without a book. Reading the
-  server missed waits in `js/reader/outbox.js` and is posted with its own time. Re-sent items must
-  not count twice (`services/offline.py`), and no books may stay cached after `/logout`.
+  server missed waits in `js/reader/unsynced.js` and is posted with its own time. Re-sent items must
+  not count twice (`services/reading.py`), and no books may stay cached after `/logout`.
+- **Browser storage.** A user's places, unsaved preferences and unsent reading are only accessed
+  through `js/reader/unsynced.js`, keyed by user: people share browsers.
 - **Forms.** Return status 422 and re-render the page with an `error` when validation fails.
   Use POST, then redirect (303) when the action succeeded.
 - **Style.** Python 3.12+, type hints, `from __future__ import annotations`, ruff (line length 100).
@@ -113,8 +121,13 @@ scripts/dev_seed.py  demo data for local development
 - **Shared position record**: the web reader writes the same `ReadingProgress` row as KOReader and
   Readest. EPUB positions must stay KOReader XPointers (`/body/DocFragment[n]/body/...`, see
   `static/js/reader/xpointer.js`), and `percentage` stays a 0–1 fraction.
+- **Two records per book**: KOReader can match by file name, so a book's position may be under
+  `Book.partial_md5` or `Book.filename_md5`; the newer one counts. Starting from a book, use
+  `BookEntry.progress` and the `*_book_progress` functions in `services/progress.py`, never one
+  hash alone.
 - **Document IDs** (`services/hashing.py`): `partial_md5` must match KOReader's `util.partialMD5`.
   The library connects progress to books through `Book.partial_md5` / `Book.filename_md5`.
+  What a row says about its file is set in `library._set_file` only.
   A new file for an existing book (`library.replace_file`, or a scan finding a changed size)
   goes through `library._switch_to_file`, which moves everything keyed by the old hash; data
   you add that is keyed by document hash must be moved there too.
@@ -133,7 +146,7 @@ scripts/dev_seed.py  demo data for local development
   Keep the camelCase JSON shapes, answer every well-formed hash as matched (otherwise Readest
   warns on every book) and keep page events idempotent: Readest re-sends a chunk after a failure.
   Unknown `plugin/` routes must stay 404, which Readest reads as "feature not supported".
-- **Reading statistics** (`services/reading_stats.py`): KOReader owns `statistics.sqlite3`
+- **Reading statistics** (`services/koreader_stats.py`): KOReader owns `statistics.sqlite3`
   (tables `book`, `page_stat_data`). Open it read-only, never modify it, and match books via
   `book.md5` = `Book.partial_md5`. The web reader's time is stored separately (`WebReadingTime`,
   per book hash and hour, sent with each position update) and merged in at read time.

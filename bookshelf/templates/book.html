@@ -47,8 +47,8 @@
       <div class="progress progress-lg" role="progressbar" aria-valuenow="{{ entry.percent }}" aria-valuemin="0" aria-valuemax="100"><span style="width: {{ entry.percent }}%"></span></div>
       {% if chapter %}
       <p class="progress-chapter">
-        <span class="progress-chapter-title" title="{{ chapter.title or '' }}">{{ chapter.title or chapter.kind ~ ' ' ~ chapter.number|thousands }}</span>
-        <span class="progress-chapter-count muted" title="{{ chapter.kind }} {{ chapter.number|thousands }} of {{ chapter.total|thousands }}">{{ chapter.number|thousands }}/{{ chapter.total|thousands }}</span>
+        <span class="progress-chapter-title" title="{{ chapter.title or '' }}">{{ chapter.title or chapter_kind ~ ' ' ~ chapter.number|thousands }}</span>
+        <span class="progress-chapter-count muted" title="{{ chapter_kind }} {{ chapter.number|thousands }} of {{ chapter.total|thousands }}">{{ chapter.number|thousands }}/{{ chapter.total|thousands }}</span>
       </p>
       {% endif %}
       <p class="muted small">{{ icon('sync', 14) }} Synced {{ entry.last_read|timeago }}{% if entry.progress.device %} from {{ entry.progress.device }}{% endif %}</p>

@@ -34,14 +34,18 @@ const iconTemplates = new Map([...document.getElementById('reader-icons').conten
 const icon = name => iconTemplates.get(name)?.cloneNode(true) ?? document.createElement('span')
 
 const engine = new Engine(document.getElementById('view'), { xpointers: book.format === 'epub' })
-const prefs = new Prefs({ config, serverPrefs: boot.prefs, url: boot.prefsUrl })
+const prefs = new Prefs({
+    config, userId: boot.userId, serverPrefs: boot.prefs, url: boot.prefsUrl,
+})
 const position = new Position({ book, userId: boot.userId, offline: Boolean(boot.offline) })
 const panels = new Panels()
+
+const flush = () => Promise.all([position.leave(), prefs.flush()])
 
 const ctx = {
     book, config, engine, prefs, panels, icon,
     theme: () => activeTheme(config, prefs),
-    flush: () => Promise.all([position.flush(), prefs.flush()]),
+    flush,
 }
 
 // ---------- appearance ----------
@@ -234,7 +238,6 @@ const sync = new Sync({
     engine, position, prefs, dialog: document.getElementById('sync-dialog'),
 })
 let started = false
-const flush = () => { position.pause(); position.flush(); prefs.flush() }
 addEventListener('pagehide', flush)
 document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') flush()

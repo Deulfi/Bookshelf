@@ -16,8 +16,7 @@ router = APIRouter()
 def stats_page(
     request: Request, db: DB, user: CurrentUser, storage: AppStorage, settings: AppSettings
 ) -> Response:
-    path = reading_stats.statistics_path(storage, user.id)
-    stats = reading_stats.load_stats(path, settings.tzinfo, db=db, user_id=user.id)
+    stats = reading_stats.load_stats(db, storage, user.id, settings.tzinfo)
     books = {}
     if stats:
         books = library.books_by_document(db, user, [b.md5 for b in stats.books if b.md5])
@@ -27,7 +26,7 @@ def stats_page(
         user=user,
         nav="stats",
         stats=stats,
-        synced_at=reading_stats.last_synced(path),
+        synced_at=reading_stats.last_synced(storage, user.id),
         library_books=books,
         webdav_url=str(request.base_url).rstrip("/") + "/webdav",
     )

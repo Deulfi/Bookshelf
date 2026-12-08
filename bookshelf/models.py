@@ -132,7 +132,7 @@ class WebReadingTime(Base):
 
 
 class ReadingSession(Base):
-    """One sitting in the browser reader or in Readest (pauses under ``reading_stats.SESSION_GAP``
+    """One sitting in the browser reader or in Readest (pauses under ``reading_log.SESSION_GAP``
     continue it), for the book page's session log. KOReader's sessions come from its statistics
     file."""
 

@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from bookshelf.models import ReadingSession, WebReadingTime
 from bookshelf.security import md5_hex
-from bookshelf.services.reading_stats import SESSION_GAP
+from bookshelf.services.reading_log import SESSION_GAP
 
 from .conftest import ADMIN, make_epub, upload
 

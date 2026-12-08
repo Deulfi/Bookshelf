@@ -10,16 +10,16 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePath
 from typing import BinaryIO
 
-from sqlalchemy import Select, String, and_, case, cast, func, literal, select
+from sqlalchemy import Select, String, and_, case, cast, func, literal, select, update
 from sqlalchemy.orm import Session, aliased
 
 from ..db import IN_CHUNK, utcnow
 from ..formats import detect_format
 from ..models import Book, ReadingProgress, User
 from ..storage import Storage
-from . import chapters, covers, progress, reading_stats
+from . import chapters, covers, progress, reading_log
 from .hashing import filename_md5, partial_md5
-from .metadata import extract_metadata
+from .metadata import BookMetadata, extract_metadata
 
 STATUSES = ("all", "reading", "unread", "finished")
 SORTS = ("recent", "title", "author", "last_read")
@@ -45,10 +45,12 @@ class DuplicateBookError(LibraryError):
 
 @dataclass(frozen=True)
 class BookEntry:
-    """A book together with its (optional) KOReader reading progress."""
+    """A book together with its reading progress: the newer one of its two sync records (see
+    ``services/progress.py``)."""
 
     book: Book
     progress: ReadingProgress | None = None
+    status: str = "unread"  # "reading", "finished"; computed in SQL (``_status``)
     # Library with grouped series: how many books the series card stands for, and the
     # books just before this one (shown as covers stacked behind it).
     series_count: int = 1
@@ -57,19 +59,6 @@ class BookEntry:
     @property
     def percent(self) -> int:
         return round(self.progress.percentage * 100) if self.progress else 0
-
-    @property
-    def status(self) -> str:
-        if self.progress is None or self.progress.percentage <= 0:
-            return "unread"
-        if self.progress.percentage < FINISHED_THRESHOLD:
-            return "reading"
-        total = self.book.spine_length
-        if total and total >= LONG_BOOK_SPINE:
-            index = chapters.spine_index(self.progress.progress)
-            if index is not None and index < total - 1:
-                return "reading"  # a long book is finished only in its last chapter
-        return "finished"
 
     @property
     def last_read(self) -> datetime | None:
@@ -122,29 +111,17 @@ def import_book(
             original_filename=filename,
         )
         stored_path = storage.store_book(temp_path, root, relative)
-        book = Book(
-            user_id=user.id,
-            title=metadata.title or filename,
-            author=metadata.author,
-            series=metadata.series,
-            series_index=metadata.series_index,
-            description=metadata.description,
-            language=metadata.language,
-            publisher=metadata.publisher,
-            format=fmt,
-            original_filename=filename,
-            file_path=stored_path,
-            file_size=size,
-            partial_md5=document_hash,
-            filename_md5=filename_md5(filename),
+        return _register(
+            db,
+            storage,
+            user,
+            metadata,
+            relative=stored_path,
+            fmt=fmt,
+            size=size,
+            document_hash=document_hash,
+            filename=filename,
         )
-        db.add(book)
-        db.flush()  # assigns book.id for the cover file name
-        if metadata.cover:
-            book.has_cover = covers.save_cover(metadata.cover, storage.cover_path(book.id))
-        book.spine_length = _spine_length(storage, book)
-        db.commit()
-        return book
     except BaseException:
         db.rollback()
         if stored_path is not None:
@@ -154,10 +131,67 @@ def import_book(
         temp_path.unlink(missing_ok=True)
 
 
-def _spine_length(storage: Storage, book: Book) -> int | None:
-    """Spine item count (≈ chapters) of an EPUB, for the long-book "finished" rule."""
+def _register(
+    db: Session,
+    storage: Storage,
+    user: User,
+    metadata: BookMetadata,
+    *,
+    relative: str,
+    fmt: str,
+    size: int,
+    document_hash: str,
+    filename: str,
+) -> Book:
+    """Add a book for a file that is in the user's library folder (uploaded or scanned)."""
+    book = Book(
+        user_id=user.id,
+        title=metadata.title or filename,
+        author=metadata.author,
+        series=metadata.series,
+        series_index=metadata.series_index,
+        description=metadata.description,
+        language=metadata.language,
+        publisher=metadata.publisher,
+    )
+    _set_file(
+        storage,
+        book,
+        relative=relative,
+        fmt=fmt,
+        size=size,
+        document_hash=document_hash,
+        filename=filename,
+    )
+    db.add(book)
+    db.flush()  # assigns book.id for the cover file name
+    if metadata.cover:
+        book.has_cover = covers.save_cover(metadata.cover, storage.cover_path(book.id))
+    db.commit()
+    return book
+
+
+def _set_file(
+    storage: Storage,
+    book: Book,
+    *,
+    relative: str,
+    fmt: str,
+    size: int,
+    document_hash: str,
+    filename: str,
+) -> chapters.Outline | None:
+    """Everything a book's row says about its file, for new books and new versions alike.
+    Returns the file's outline."""
+    book.file_path = relative
+    book.format = fmt
+    book.file_size = size
+    book.partial_md5 = document_hash
+    book.filename_md5 = filename_md5(filename)
+    book.original_filename = filename
     outline = chapters.outline_of(storage, book)
-    return outline.spine_length if outline else None
+    book.spine_length = outline.spine_length if outline else None
+    return outline
 
 
 def replace_file(
@@ -253,25 +287,18 @@ def _switch_to_file(
     A moved position keeps its place (an XPointer names a file and a paragraph, which a web
     novel's new version still has), but its percentage was measured on the old file: a book
     read to the end at 151 chapters is not finished at 166. So it is measured again."""
-    new_name = filename_md5(filename)
-    moved = [
-        progress.move_progress(db, book.user_id, book.partial_md5, document_hash),
-        progress.move_progress(db, book.user_id, book.filename_md5, new_name),
-    ]
-    reading_stats.move_document(db, book.user_id, book.partial_md5, document_hash)
-    book.file_path = relative
-    book.format = fmt
-    book.file_size = size
-    book.partial_md5 = document_hash
-    book.filename_md5 = new_name
-    book.original_filename = filename
-    outline = chapters.outline_of(storage, book)
-    book.spine_length = outline.spine_length if outline else None
-    if outline is not None:
-        for record in moved:
-            fraction = chapters.fraction_of(outline, record.progress) if record else None
-            if record is not None and fraction is not None:
-                record.percentage = fraction
+    old_ids = (book.partial_md5, book.filename_md5)
+    outline = _set_file(
+        storage,
+        book,
+        relative=relative,
+        fmt=fmt,
+        size=size,
+        document_hash=document_hash,
+        filename=filename,
+    )
+    progress.move_book_progress(db, book, old_ids, outline)
+    reading_log.move_document(db, book.user_id, old_ids[0], document_hash)
     db.commit()
 
 
@@ -305,28 +332,17 @@ def import_from_disk(db: Session, storage: Storage, user: User, path: Path) -> B
         raise DuplicateBookError(existing)
 
     metadata = extract_metadata(path, fmt, path.name)
-    book = Book(
-        user_id=user.id,
-        title=metadata.title or path.name,
-        author=metadata.author,
-        series=metadata.series,
-        series_index=metadata.series_index,
-        description=metadata.description,
-        language=metadata.language,
-        publisher=metadata.publisher,
-        format=fmt,
-        original_filename=path.name,
-        file_path=relative,
-        file_size=path.stat().st_size,
-        partial_md5=document_hash,
-        filename_md5=filename_md5(path.name),
+    return _register(
+        db,
+        storage,
+        user,
+        metadata,
+        relative=relative,
+        fmt=fmt,
+        size=path.stat().st_size,
+        document_hash=document_hash,
+        filename=path.name,
     )
-    db.add(book)
-    db.flush()
-    if metadata.cover:
-        book.has_cover = covers.save_cover(metadata.cover, storage.cover_path(book.id))
-    db.commit()
-    return book
 
 
 def sync_library(
@@ -383,11 +399,36 @@ def sync_library(
         known_paths[relative] = (book.id, book.file_size)
         if log:
             log(f"imported {relative} as #{book.id}")
+    _measure_spines(db, storage, user)
     # An empty shared folder usually means an unmounted share, not a deleted library: never
     # prune then. A per-user folder lives in the data dir, so an empty one really is empty.
     if seen_files or not shared:
         prune_missing(db, storage, log=log, user=None if shared else user)
     return imported
+
+
+def _measure_spines(db: Session, storage: Storage, user: User) -> None:
+    """Fill in the spine length of EPUBs scanned by versions that didn't (0 if a file can't be
+    read, so it isn't tried again): each file is opened once, on the first scan after updating."""
+    missing = _duplicate_scope(storage, user).where(
+        Book.format == "epub", Book.spine_length.is_(None)
+    )
+    rows = db.execute(missing.with_only_columns(Book.id, Book.user_id, Book.file_path)).all()
+    for number, row in enumerate(rows, start=1):
+        path = storage.find_book_file(row)
+        if path is None:
+            continue  # prune_missing deals with it
+        outline = chapters.outline_of_path(path)
+        # Not an edit, so ``updated_at`` stays (it is in cover URLs and feeds).
+        db.execute(
+            update(Book)
+            .where(Book.id == row.id, Book.file_path == row.file_path)
+            .values(spine_length=outline.spine_length if outline else 0, updated_at=Book.updated_at)
+            .execution_options(synchronize_session=False)
+        )
+        if number % 20 == 0:
+            db.commit()  # don't keep others from writing
+    db.commit()
 
 
 def _refresh_if_changed(
@@ -522,6 +563,7 @@ _status = case(
     (_percentage >= FINISHED_THRESHOLD, "finished"),
     else_="reading",
 )
+_ENTRY = (Book, _by_hash, _by_name, _status)  # what a BookEntry is made of
 _search_text = func.casefold(
     Book.title + " " + func.coalesce(Book.author, "") + " " + func.coalesce(Book.series, "")
 )
@@ -566,10 +608,8 @@ def _scoped(statement: Select, user: User, text: str = "") -> Select:
 
 def _entries(db: Session, statement: Select) -> list[BookEntry]:
     entries = []
-    for book, by_hash, by_name in db.execute(statement):
-        records = [record for record in (by_hash, by_name) if record is not None]
-        latest = max(records, key=lambda record: record.timestamp) if records else None
-        entries.append(BookEntry(book, latest))
+    for book, by_hash, by_name, status in db.execute(statement):
+        entries.append(BookEntry(book, progress.newest(by_hash, by_name), status))
     return entries
 
 
@@ -600,7 +640,7 @@ def find_books(
 
     if group_series:
         return _find_grouped(db, user, text, apply, sort, limit, offset)
-    statement = apply(_scoped(select(Book, _by_hash, _by_name), user, text))
+    statement = apply(_scoped(select(*_ENTRY), user, text))
     statement = statement.order_by(*_ORDER_BY.get(sort, _ORDER_BY["recent"]))
     # Fetch one extra row to know whether another page exists without a COUNT query.
     entries = _entries(db, statement.limit(limit + 1).offset(offset))
@@ -657,9 +697,7 @@ def _find_grouped(
     statement = (
         _scoped(
             select(
-                Book,
-                _by_hash,
-                _by_name,
+                *_ENTRY,
                 inner.c.size,
                 *(inner.c[f"prev{n}"] for n in range(1, STACK_DEPTH + 1)),
             ),
@@ -672,17 +710,16 @@ def _find_grouped(
         .offset(offset)
     )
     rows = db.execute(statement).all()
-    stack_ids = {i for row in rows for i in row[4:] if i is not None}
+    stack_ids = {i for row in rows for i in row[5:] if i is not None}
     stacked: dict[int, Book] = {}
     if stack_ids:
         query = select(Book).where(Book.user_id == user.id, Book.id.in_(stack_ids))
         stacked = {book.id: book for book in db.scalars(query)}
     entries = []
-    for book, by_hash, by_name, size, *previous in rows:
-        records = [record for record in (by_hash, by_name) if record is not None]
-        latest = max(records, key=lambda record: record.timestamp) if records else None
+    for book, by_hash, by_name, status, size, *previous in rows:
+        latest = progress.newest(by_hash, by_name)
         stack = tuple(stacked[i] for i in previous if i in stacked)
-        entries.append(BookEntry(book, latest, series_count=size, stack=stack))
+        entries.append(BookEntry(book, latest, status, series_count=size, stack=stack))
     return BookPage(entries[:limit], has_more=len(entries) > limit)
 
 
@@ -691,7 +728,7 @@ def series_books(db: Session, user: User, book: Book, limit: int = 200) -> list[
     if not book.series:
         return []
     statement = (
-        _scoped(select(Book, _by_hash, _by_name), user)
+        _scoped(select(*_ENTRY), user)
         .where(func.casefold(Book.series) == func.casefold(book.series))
         .order_by(
             Book.series_index.is_(None), Book.series_index, func.casefold(Book.title), Book.id
@@ -736,7 +773,7 @@ def books_by_document(db: Session, user: User, documents: list[str]) -> dict[str
 
 
 def get_entry(db: Session, user: User, book_id: int) -> BookEntry | None:
-    statement = _scoped(select(Book, _by_hash, _by_name), user).where(Book.id == book_id)
+    statement = _scoped(select(*_ENTRY), user).where(Book.id == book_id)
     entries = _entries(db, statement)
     return entries[0] if entries else None
 

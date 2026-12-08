@@ -13,7 +13,8 @@ from fastapi.testclient import TestClient
 from bookshelf import bodylimit
 from bookshelf.config import Settings
 from bookshelf.main import create_app
-from bookshelf.services import chapters, reading_stats
+from bookshelf.models import Book
+from bookshelf.services import chapters, koreader_stats, reading_stats
 from bookshelf.services.metadata.base import MAX_COVER_BYTES
 
 
@@ -24,22 +25,33 @@ def test_rarely_used_libraries_are_not_loaded_at_startup() -> None:
 
 
 def test_session_log_only_looks_up_the_chapters_it_shows(
-    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    sittings = tuple((1_700_000_000 + i * 5000, 60, i + 1, i + 1, i + 1, 300) for i in range(300))
-    monkeypatch.setattr(reading_stats, "_koreader_sessions", lambda path, md5: sittings)
-    looked_up = []
-    original = chapters.chapter_at_fraction
-    monkeypatch.setattr(
-        chapters,
-        "chapter_at_fraction",
-        lambda outline, fraction: looked_up.append(fraction) or original(outline, fraction),
+    sittings = tuple(
+        koreader_stats.Sitting(1_700_000_000 + i * 5000, 60, i + 1, i + 1, i + 1, 300)
+        for i in range(300)
     )
+    monkeypatch.setattr(koreader_stats, "sittings", lambda path, md5: sittings)
+    looked_up = []
+    original = chapters.Outline.chapter_at
+
+    def chapter_at(self: chapters.Outline, *place):
+        looked_up.append(place)
+        return original(self, *place)
+
+    monkeypatch.setattr(chapters.Outline, "chapter_at", chapter_at)
     toc = tuple((i, f"Chapter {i + 1}") for i in range(30))
     outline = chapters.Outline(30, toc, (100,) * 30)  # no source: reading a file would fail
-    with client.app.state.sessionmaker() as db:
+    state = client.app.state
+    with state.sessionmaker() as db:
         result = reading_stats.book_sessions(
-            tmp_path, "x", ZoneInfo("UTC"), db=db, user_id=1, page=2, per_page=10, outline=outline
+            db,
+            state.storage,
+            Book(user_id=1, partial_md5="x"),
+            ZoneInfo("UTC"),
+            page=2,
+            per_page=10,
+            outline=outline,
         )
     rows = result.rows
     assert (len(rows), result.page, result.pages, result.total) == (10, 2, 30, 300)

@@ -28,6 +28,11 @@ export async function savedBooks() {
     return books.sort((a, b) => rank(a) - rank(b))
 }
 
+/** The user whose books these are. */
+export async function savedUser() {
+    return (await readJSON('/offline/index.json'))?.user ?? null
+}
+
 export async function savedBook(id) {
     return (await savedBooks()).find(book => book.id === id) ?? null
 }

@@ -17,7 +17,7 @@
   <script src="{{ static('js/app.js') }}" defer></script>
   <script src="{{ static('js/pwa.js') }}" defer></script>
   {% if user %}
-  <script type="module" src="{{ static('js/reader/outbox.js') }}"></script>
+  <script type="module" src="{{ static('js/reader/unsynced.js') }}"></script>
   {% endif %}
 </head>
 <body class="{% block body_class %}{% endblock %}">

@@ -7,6 +7,7 @@ import hashlib
 import pytest
 from fastapi.testclient import TestClient
 
+from bookshelf.positions import spine_index
 from bookshelf.services import chapters
 from bookshelf.services.chapters import Outline
 
@@ -24,23 +25,28 @@ def _sync_headers() -> dict[str, str]:
 
 
 def test_spine_index_from_xpointer_and_cfi() -> None:
-    assert chapters.spine_index("/body/DocFragment[152]/body/h1") == 151
-    assert chapters.spine_index("/body/DocFragment[3]/body/div/p[2]/text().4") == 2
-    assert chapters.spine_index("epubcfi(/6/8!/4,/2,/4/8/17:158)") == 3
-    assert chapters.spine_index("42") is None
-    assert chapters.spine_index("") is None
-    assert chapters.spine_index(None) is None
+    assert spine_index("/body/DocFragment[152]/body/h1") == 151
+    assert spine_index("/body/DocFragment[3]/body/div/p[2]/text().4") == 2
+    assert spine_index("epubcfi(/6/8!/4,/2,/4/8/17:158)") == 3
+    assert spine_index("42") is None
+    assert spine_index("") is None
+    assert spine_index(None) is None
+    assert spine_index("/body/DocFragment[0]/body") is None
+
+
+def _in(outline: Outline, index: int) -> chapters.Chapter | None:
+    return outline.chapter_at(chapters.xpointer(index))
 
 
 def test_chapter_in_outline() -> None:
     outline = Outline(6, ((1, "One"), (2, "Two"), (2, "Two, part 2"), (4, "Three")))
-    assert chapters.chapter_in(outline, 0) is None  # the cover, before the first chapter
-    assert chapters.chapter_in(outline, 1) == chapters.Chapter(1, 4, "One")
-    assert chapters.chapter_in(outline, 2) == chapters.Chapter(2, 4, "Two")
-    assert chapters.chapter_in(outline, 3) == chapters.Chapter(3, 4, "Two, part 2")
-    assert chapters.chapter_in(outline, 5) == chapters.Chapter(4, 4, "Three")
-    assert chapters.chapter_in(outline, 6) is None
-    assert chapters.chapter_in(Outline(3, ()), 1) == chapters.Chapter(2, 3, None, "Section")
+    assert _in(outline, 0) is None  # the cover, before the first chapter
+    assert _in(outline, 1) == chapters.Chapter(1, 4, "One")
+    assert _in(outline, 2) == chapters.Chapter(2, 4, "Two")
+    assert _in(outline, 3) == chapters.Chapter(3, 4, "Two, part 2")
+    assert _in(outline, 5) == chapters.Chapter(4, 4, "Three")
+    assert _in(outline, 6) is None
+    assert _in(Outline(3, ()), 1) == chapters.Chapter(2, 3, None)
 
 
 def test_front_matter_is_not_counted() -> None:
@@ -49,10 +55,10 @@ def test_front_matter_is_not_counted() -> None:
     )
     assert outline.front_matter == 2
     assert outline.chapter_total == 3
-    assert chapters.chapter_in(outline, 0) is None
-    assert chapters.chapter_in(outline, 1) is None  # the contents page
-    assert chapters.chapter_in(outline, 2) == chapters.Chapter(1, 3, "Prologue")
-    assert chapters.chapter_in(outline, 4) == chapters.Chapter(3, 3, "Maps")  # not leading
+    assert _in(outline, 0) is None
+    assert _in(outline, 1) is None  # the contents page
+    assert _in(outline, 2) == chapters.Chapter(1, 3, "Prologue")
+    assert _in(outline, 4) == chapters.Chapter(3, 3, "Maps")  # not leading
     assert chapters.chapter_start(outline, 1) == 2
     assert chapters.chapter_position(outline, 2)[0] == "/body/DocFragment[4]/body"
     # A book of nothing but front matter keeps its last entry as a chapter.

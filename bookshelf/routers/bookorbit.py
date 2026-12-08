@@ -19,7 +19,7 @@ from sqlalchemy import select
 
 from ..deps import DB
 from ..models import Book
-from ..services import reading_stats
+from ..services import reading_log
 from . import kosync
 from .kosync import SyncUser
 
@@ -103,10 +103,10 @@ def page_stats(payload: PageStatsRequest, user: SyncUser, db: DB) -> dict:
             unmatched.append(book.hash)
             continue
         events = [
-            reading_stats.PageEvent(e.startTime, e.page, e.durationSeconds, e.totalPages)
+            reading_log.PageEvent(e.startTime, e.page, e.durationSeconds, e.totalPages)
             for e in book.events
         ]
-        added = reading_stats.add_page_events(
+        added = reading_log.add_page_events(
             db, user.id, document, events, device=device, device_id=payload.deviceId
         )
         results.append({"hash": document, "accepted": added})
