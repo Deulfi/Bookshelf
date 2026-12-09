@@ -9,7 +9,7 @@ import { loadPlugins } from './elements/index.js'
 import { Panels, buildTOC, buildSearch, buildSettings } from './panels.js'
 import { ChapterFlow } from './chapter-flow.js'
 import { Sync } from './sync.js'
-import { keepOffline, savedBook, savedFile } from './offline.js'
+import { bookFile, keepOffline, savedBook } from './offline.js'
 import {
     activeTheme, applyChromeTheme, bookCSS, onSystemThemeChange, rendererAttributes,
 } from './style.js'
@@ -74,7 +74,7 @@ const status = document.getElementById('reader-status')
 let chapterFlow = null
 let bars = null
 try {
-    await engine.open(await savedFile(book) ?? book.fileUrl)
+    await engine.open(await bookFile(book))
 } catch (error) {
     console.error(error)
     status.textContent = 'This book could not be opened in the browser.'

@@ -9,7 +9,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     # One malloc arena for all request threads: saves about 5 MB once pages were opened.
     MALLOC_ARENA_MAX=1 \
     # Trust X-Forwarded-* headers so URLs are correct behind a reverse proxy.
-    BOOKSHELF_FORWARDED_ALLOW_IPS=*
+    BOOKSHELF_FORWARDED_ALLOW_IPS=127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7
 
 WORKDIR /app
 

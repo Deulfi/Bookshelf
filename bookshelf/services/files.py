@@ -37,11 +37,14 @@ def is_valid_name(name: str) -> bool:
     return bool(NAME_PATTERN.match(name)) and not name.endswith((" ", "."))
 
 
+# Requests run in a thread pool, each with its own FileStore: make check-then-replace (If-Match)
+# atomic across all of them.
+_commit_lock = threading.Lock()
+
+
 class FileStore:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
-        # Requests run in a thread pool: make check-then-replace (If-Match) atomic.
-        self._lock = threading.Lock()
 
     def list(self) -> list[StoredFile]:
         if not self.directory.is_dir():
@@ -86,7 +89,7 @@ class FileStore:
         if_none_match: str | None = None,
     ) -> bool:
         """Atomically move ``temp_path`` to ``name``. Returns True if the file was created."""
-        with self._lock:
+        with _commit_lock:
             current = self.get(name)
             if if_match is not None and not _etag_matches(if_match, current):
                 raise PreconditionFailed

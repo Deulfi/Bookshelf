@@ -2,19 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
+import os
+import re
 import threading
+import time
 import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from bookshelf.models import Book
+from bookshelf.models import Book, User
 from bookshelf.routers import library as library_router
 from bookshelf.security import md5_hex
-from bookshelf.services import chapters, webnovels
+from bookshelf.services import chapters, library, users, webnovels
 from bookshelf.services.files import FileStore, PreconditionFailed
 from bookshelf.services.lncrawl import Artifact, Job, WebnovelClient, WebnovelError
 from bookshelf.services.metadata.base import read_member
@@ -395,3 +402,193 @@ def test_webdav_quota(tmp_path: Path) -> None:
         assert c.put("/webdav/a.bin", content=half, auth=ADMIN).status_code == 201
         assert c.put("/webdav/b.bin", content=half, auth=ADMIN).status_code == 507
         assert c.put("/webdav/a.bin", content=half + b"y", auth=ADMIN).status_code == 204
+
+
+# --- from the 2026-12-08 audit ----------------------------------------------------------------
+
+
+def test_reader_page_lets_only_its_own_scripts_run(admin_client: TestClient) -> None:
+    book_id = upload(admin_client, "a.epub", make_epub()).json()["id"]
+    for url in (f"/read/{book_id}", "/offline/read"):
+        page = admin_client.get(url)
+        policy = page.headers["content-security-policy"]
+        nonce = re.search(r"script-src 'nonce-([^']+)' 'strict-dynamic'", policy)[1]
+        scripts = [s for s in re.findall(r"<script[^>]*>", page.text) if "/json" not in s]
+        assert len(scripts) == 3
+        assert all(f'nonce="{nonce}"' in script for script in scripts)
+    file = admin_client.get(f"/books/{book_id}/file")
+    assert file.headers["x-content-type-options"] == "nosniff"
+
+
+def _damaged_png() -> bytes:
+    """A PNG with a broken second data chunk, for which Pillow raises a SyntaxError."""
+    buffer = io.BytesIO()
+    Image.effect_noise((300, 400), 90).convert("RGB").save(buffer, "PNG")
+    start, chunk, rest = buffer.getvalue().partition(b"IDAT")
+    return start + chunk + rest.replace(b"IDAT", b"\0\1\2\3", 1)
+
+
+def _put_in_library(app, name: str, data: bytes) -> None:
+    path = app.state.storage.library_root(1) / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    os.utime(path, (1_700_000_000, 1_700_000_000))  # not "still being written"
+
+
+def _comic(page: bytes) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("01.png", page)
+    return buffer.getvalue()
+
+
+def test_damaged_cover_does_not_stop_the_scan(admin_client: TestClient) -> None:
+    _put_in_library(admin_client.app, "a.cbz", _comic(_damaged_png()))
+    _put_in_library(admin_client.app, "b.epub", make_epub())
+    with admin_client.app.state.sessionmaker() as db:
+        assert library.sync_library(db, admin_client.app.state.storage, db.get(User, 1)) == 2
+
+
+def test_unexpected_error_in_one_book_does_not_stop_the_scan(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    extract = library.extract_metadata
+
+    def fail_for_a(path, fmt, filename):
+        if filename == "a.cbz":
+            raise RuntimeError("broken")
+        return extract(path, fmt, filename)
+
+    monkeypatch.setattr(library, "extract_metadata", fail_for_a)
+    _put_in_library(admin_client.app, "a.cbz", _comic(b""))
+    _put_in_library(admin_client.app, "b.epub", make_epub())
+    with admin_client.app.state.sessionmaker() as db:
+        assert library.sync_library(db, admin_client.app.state.storage, db.get(User, 1)) == 1
+
+
+def test_edit_during_a_scan_keeps_the_entry(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = admin_client.app.state.storage
+    book_id = upload(admin_client, "a.epub", make_epub()).json()["id"]
+    find = storage.find_book_file
+    edited = []
+
+    def edit_then_find(row):
+        if not edited:  # after the scan read the row, before it looks for the file
+            edited.append(True)
+            with admin_client.app.state.sessionmaker() as other:
+                library.update_metadata(other, storage, other.get(Book, book_id), title="Edited")
+        return find(row)
+
+    monkeypatch.setattr(storage, "find_book_file", edit_then_find)
+    with admin_client.app.state.sessionmaker() as db:
+        assert library.prune_missing(db, storage) == 0
+        assert db.get(Book, book_id).title == "Edited"
+    assert admin_client.get(f"/books/{book_id}/cover").status_code == 200
+
+
+def test_edit_is_saved_when_the_file_cannot_be_moved(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    book_id = upload(admin_client, "a.epub", make_epub()).json()["id"]
+
+    def refuse(*_args):
+        raise PermissionError(13, "Read-only file system")
+
+    monkeypatch.setattr("bookshelf.storage.shutil.move", refuse)
+    saved = admin_client.post(f"/books/{book_id}", data={"title": "New"}, follow_redirects=False)
+    assert saved.status_code == 303
+    assert "New" in admin_client.get(f"/books/{book_id}").text
+    assert admin_client.get(f"/books/{book_id}/file").status_code == 200
+
+
+def test_same_file_uploaded_twice_at_once(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    extract = library.extract_metadata
+
+    def other_upload_first(*args):
+        monkeypatch.setattr(library, "extract_metadata", extract)
+        assert upload(admin_client, "a.epub", make_epub()).status_code == 201
+        return extract(*args)
+
+    monkeypatch.setattr(library, "extract_metadata", other_upload_first)
+    second = upload(admin_client, "a.epub", make_epub())
+    assert second.status_code == 409
+    assert len(list(admin_client.app.state.storage.library_root(1).rglob("*.epub"))) == 1
+
+
+def test_if_match_holds_across_requests(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every request has its own FileStore; two uploads based on one version can't both win."""
+    stores = [FileStore(tmp_path), FileStore(tmp_path)]
+    (tmp_path / "s.db").write_bytes(b"old")
+    etag = stores[0].get("s.db").etag
+    get = FileStore.get
+
+    def slow_get(self, name):
+        found = get(self, name)
+        time.sleep(0.05)  # both threads would pass the check before either replaces the file
+        return found
+
+    monkeypatch.setattr(FileStore, "get", slow_get)
+    results = []
+
+    def put(store: FileStore, body: bytes) -> None:
+        temp = store.new_temp_path()
+        temp.write_bytes(body)
+        try:
+            store.commit(temp, "s.db", if_match=etag)
+            results.append("saved")
+        except PreconditionFailed:
+            results.append("refused")
+
+    threads = [
+        threading.Thread(target=put, args=(s, b"new" * (i + 2))) for i, s in enumerate(stores)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(results) == ["refused", "saved"]
+
+
+def test_proxy_user_created_by_a_parallel_request(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    create = users.create_user
+
+    def other_request_first(db, name, **kwargs):
+        with admin_client.app.state.sessionmaker() as other:
+            create(other, name, password="secret1")
+        return create(db, name, **kwargs)
+
+    monkeypatch.setattr(users, "create_user", other_request_first)
+    with admin_client.app.state.sessionmaker() as db:
+        assert users.proxy_user(db, "newcomer").username == "newcomer"
+
+
+def test_opds_feed_survives_control_characters(admin_client: TestClient) -> None:
+    book_id = upload(admin_client, "a.epub", make_epub()).json()["id"]
+    with admin_client.app.state.sessionmaker() as db:
+        db.get(Book, book_id).title = "Nü\x00ll\x01\uffff"
+        db.commit()
+    feed = admin_client.get("/opds/books", auth=ADMIN)
+    assert "Nüll" in "".join(ElementTree.fromstring(feed.content).itertext())
+
+
+def test_docker_default_does_not_believe_made_up_addresses() -> None:
+    """A client's own X-Forwarded-For entry comes first; the proxy adds the real address."""
+    root = Path(__file__).parent.parent
+    trusted = re.search(r"FORWARDED_ALLOW_IPS=(\S+)", (root / "Dockerfile").read_text("utf-8"))[1]
+    assert f":-{trusted}}}" in (root / "docker-compose.yml").read_text("utf-8")
+    assert f"IPS={trusted}\n" in (root / ".env.example").read_text("utf-8")
+    seen = []
+
+    async def app(scope, _receive, _send):
+        seen.append(scope["client"][0])
+
+    headers = [(b"x-forwarded-for", b"6.6.6.6, 203.0.113.9")]
+    scope = {"type": "http", "scheme": "http", "client": ("172.18.0.2", 1), "headers": headers}
+    asyncio.run(ProxyHeadersMiddleware(app, trusted)(scope, None, None))
+    assert seen == ["203.0.113.9"]

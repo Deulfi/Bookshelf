@@ -5,6 +5,7 @@ Authentication is HTTP Basic with the regular Bookshelf username and password.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -45,13 +46,22 @@ _SECTIONS = [
 ]
 
 
+# Characters XML doesn't allow, not even escaped: some books have them in their title.
+_NOT_XML = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]|\xef\xbf[\xbe\xbf]")
+
+
+def _render_xml(request: Request, template: str, *, media_type: str, **context: object) -> Response:
+    body = bytes(render(request, template, **context).body)
+    return Response(_NOT_XML.sub(b"", body), media_type=media_type)
+
+
 def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @router.get("")
 def catalog_root(request: Request, user: BasicAuthUser) -> Response:
-    return render(
+    return _render_xml(
         request,
         "opds/navigation.xml",
         media_type=NAVIGATION,
@@ -121,7 +131,7 @@ def _acquisition_feed(
     if result.has_more:
         url = request.url.include_query_params(page=page + 1)
         next_url = f"{url.path}?{url.query}"
-    return render(
+    return _render_xml(
         request,
         "opds/feed.xml",
         media_type=ACQUISITION,
@@ -139,7 +149,7 @@ def _acquisition_feed(
 
 @router.get("/search.xml")
 def opensearch(request: Request, user: BasicAuthUser) -> Response:
-    return render(
+    return _render_xml(
         request,
         "opds/opensearch.xml",
         media_type="application/opensearchdescription+xml",

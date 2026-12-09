@@ -11,7 +11,9 @@ const SCROLL_DEBOUNCE = 320
 // (WebKit needs the latter for events), and they load from blob: URLs of this origin. A script
 // in a book would therefore act as the signed-in user. So no book page may run script: every
 // HTML/XHTML page gets a Content-Security-Policy first thing in its head, and SVG pages (where
-// a meta tag does nothing) lose their script elements and on* attributes.
+// a meta tag does nothing) lose their script elements and on* attributes. This is the second line
+// of defence: it misses MOBI pages and odd EPUBs, which the reader page's own policy covers
+// (_render_reader in routers/reader.py).
 const BOOK_CSP = "script-src 'none'; object-src 'none'"
 const CSP_META = `<meta http-equiv="Content-Security-Policy" content="${BOOK_CSP}"/>`
 
@@ -100,7 +102,7 @@ export class Engine extends EventTarget {
         return Boolean(this.renderer?.scrolled)
     }
 
-    /** Open a book: its URL or a File. */
+    /** Open a book (a File; its extension tells foliate the format). */
     async open(source) {
         await this.view.open(source)
         // before any page is loaded (sections load on demand): see blockScripts
@@ -311,6 +313,8 @@ export class Engine extends EventTarget {
                 const page = Math.min(pages, Math.floor(r.start / r.size + 0.05) + 1)
                 return { sectionFraction: fraction, page, pages }
             }
+            if (r.pages === undefined) // fixed layout (comics): every section is one page
+                return { sectionFraction: 1, page: r.index + 1, pages: this.book.sections.length }
             const pages = Math.max(1, r.pages - 2) // the paginator adds a blank page at each end
             const page = Math.min(pages, Math.max(1, r.page))
             return { sectionFraction: pages > 1 ? (page - 1) / (pages - 1) : 1, page, pages }
@@ -339,15 +343,16 @@ export class Engine extends EventTarget {
 
     next(distance) { return this.view.next(distance) }
     prev(distance) { return this.view.prev(distance) }
-    // chapter buttons (chapter auto-advance reads on with next() / prev())
+    // chapter buttons (chapter auto-advance reads on with next() / prev()); the fixed-layout
+    // renderer (comics) only has pages
     nextSection() {
         this.#jump()
-        return this.renderer.nextSection()
+        return this.renderer.nextSection?.() ?? this.next()
     }
 
     prevSection() {
         this.#jump()
-        return this.renderer.prevSection()
+        return this.renderer.prevSection?.() ?? this.prev()
     }
 
     goTo(target) {

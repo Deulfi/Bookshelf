@@ -118,7 +118,7 @@ Set these in `.env` (see [.env.example](.env.example)). All of them are optional
 | `BOOKSHELF_AUTH` | `password` | Web sign-in: `password`, `none` or `header`, see [Signing in](#signing-in) |
 | `BOOKSHELF_AUTH_HEADER` | `Remote-User` | Header with the username, for `BOOKSHELF_AUTH=header` |
 | `BOOKSHELF_AUTH_PROXIES` | *(empty)* | Proxy IPs or networks allowed to send that header, e.g. `172.16.0.0/12` |
-| `BOOKSHELF_FORWARDED_ALLOW_IPS` | `*` | Addresses whose `X-Forwarded-For` / `-Proto` headers are trusted (`*` = any; `127.0.0.1` outside the image) |
+| `BOOKSHELF_FORWARDED_ALLOW_IPS` | private networks | Addresses whose `X-Forwarded-For` / `-Proto` headers are trusted (`127.0.0.1` outside the image). Avoid `*`: it lets anyone get around the limit on wrong passwords |
 | `BOOKSHELF_LNCRAWL_URL` | *(empty)* | A remote [lncrawl](#web-novels) server to fetch web novels from (empty = hide the Web novels tab) |
 | `BOOKSHELF_LNCRAWL_USERNAME` | *(empty)* | lncrawl account to sign in as (its admin account works) |
 | `BOOKSHELF_LNCRAWL_PASSWORD` | *(empty)* | Password for that lncrawl account |

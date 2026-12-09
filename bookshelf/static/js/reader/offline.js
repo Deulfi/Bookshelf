@@ -37,15 +37,17 @@ export async function savedBook(id) {
     return (await savedBooks()).find(book => book.id === id) ?? null
 }
 
-/** The saved copy of exactly this version of the book, or null. */
-export async function savedFile(book) {
-    try {
-        const response = await read(`/offline/file/${book.document}-${book.size}`)
-        // named like the file foliate would have downloaded itself
-        return response && new File([await response.blob()], book.fileUrl)
-    } catch {
-        return null
-    }
+/** The book as a File: the saved copy of exactly this version, else from the server. */
+export async function bookFile(book) {
+    const saved = await read(`/offline/file/${book.document}-${book.size}`)
+    const blob = await saved?.blob().catch(() => null) ?? await download(book.fileUrl)
+    return new File([blob], `book.${book.format}`) // foliate knows CBZ and FB2 by their extension
+}
+
+async function download(url) {
+    const response = await fetch(url)
+    if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`)
+    return response.blob()
 }
 
 /** Bring this device's saved books up to date; `opened` is the book just opened. */

@@ -108,8 +108,7 @@ def proxy_user(db: Session, username: str) -> User:
             user = create_user(
                 db, username, password=_random_password(), is_admin=not has_users(db)
             )
-        except IntegrityError:  # two first requests at once: the other one created it
-            db.rollback()
+        except UserError:  # two first requests at once: the other one created it
             user = get_by_username(db, username)
             if user is None:
                 raise

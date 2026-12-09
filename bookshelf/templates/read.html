@@ -12,8 +12,8 @@
   <meta name="apple-mobile-web-app-title" content="Bookshelf">
   <link rel="stylesheet" href="{{ static('css/app.css') }}">
   <link rel="stylesheet" href="{{ static('css/reader.css') }}">
-  <script type="importmap">{{ reader_import_map()|tojson }}</script>
-  <script src="{{ static('js/pwa.js') }}" defer></script>
+  <script type="importmap" nonce="{{ nonce }}">{{ reader_import_map()|tojson }}</script>
+  <script nonce="{{ nonce }}" src="{{ static('js/pwa.js') }}" defer></script>
 </head>
 <body class="reader-page">
   <header class="reader-bar reader-bar-top" id="reader-top" aria-label="Reader toolbar"></header>
@@ -97,6 +97,6 @@
     {%- endfor %}
   </template>
   <script type="application/json" id="reader-bootstrap">{{ bootstrap|tojson }}</script>
-  <script type="module" src="{{ static('js/reader/main.js') }}"></script>
+  <script type="module" nonce="{{ nonce }}" src="{{ static('js/reader/main.js') }}"></script>
 </body>
 </html>

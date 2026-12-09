@@ -25,7 +25,10 @@ def book_file_response(storage: Storage, book: Book, request: Request | None = N
         media_type=mime_type(book.format),
         filename=book.original_filename,
         stat_result=stat_result,
-        headers={"Cache-Control": "private, no-cache"},  # keep a copy, but always revalidate
+        headers={
+            "Cache-Control": "private, no-cache",  # keep a copy, but always revalidate
+            "X-Content-Type-Options": "nosniff",  # a .txt book must not load as a script
+        },
     )
     etag = response.headers.get("etag")
     if request is not None and etag:

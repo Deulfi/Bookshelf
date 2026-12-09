@@ -110,10 +110,12 @@ public methods and events.
 
 foliate sandboxes book pages with `allow-same-origin allow-scripts` and loads them from blob: URLs of
 our origin, and its loader only drops script *files*: inline `<script>`, `on*=` handlers and
-`javascript:` links would run as the signed-in user. `reader/engine.js` (`blockScripts`) therefore
+`javascript:` links would run as the signed-in user. The reader page is therefore sent with a
+`Content-Security-Policy` header (`_render_reader` in `routers/reader.py`), which blob: pages inherit:
+it covers every format. As a second layer for EPUBs, `reader/engine.js` (`blockScripts`)
 listens to the loader's `data` event and puts a `Content-Security-Policy` meta tag
 (`script-src 'none'; object-src 'none'`) first in every HTML/XHTML page, and strips scripts and
 `on*` attributes from SVG pages. When updating foliate, check that the `transformTarget` `data`
-event still exists and still sees page text before it becomes a blob. To test: upload an EPUB whose
-page has an inline script and an `onerror` handler that set `window.top.x`, open it in the reader,
+event still exists and still sees page text before it becomes a blob. To test: upload an EPUB and
+a MOBI whose page has an inline script and an `onerror` handler that set `window.top.x`, open it in the reader,
 and check that `window.x` stays undefined (the console logs CSP violations).

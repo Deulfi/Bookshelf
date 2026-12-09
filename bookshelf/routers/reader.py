@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
@@ -57,6 +58,24 @@ def _bootstrap(db: DB, storage: Storage, user: User) -> dict[str, Any]:
     }
 
 
+def _render_reader(request: Request, **context: object) -> Response:
+    """The reader page. Book pages are frames of our own origin that inherit its policy: only
+    the page's own scripts (which carry the nonce) and what those import may run, so a script
+    in a book can't act as the signed-in user. 'self' is for browsers without strict-dynamic."""
+    nonce = secrets.token_urlsafe(16)
+    policy = (
+        f"script-src 'nonce-{nonce}' 'strict-dynamic' 'self'; worker-src 'self'; object-src 'none'"
+    )
+    return render(
+        request,
+        "read.html",
+        headers={"Content-Security-Policy": policy},
+        nonce=nonce,
+        reader_icons=reader_icons(),
+        **context,
+    )
+
+
 @router.get("/read/{book_id}")
 def read_book(
     request: Request,
@@ -81,14 +100,7 @@ def read_book(
             "progress": at[:4000],
             "percentage": min(max(fraction or 0.0, 0.0), 1.0),
         }
-    return render(
-        request,
-        "read.html",
-        user=user,
-        book=book,
-        bootstrap=bootstrap,
-        reader_icons=reader_icons(),
-    )
+    return _render_reader(request, user=user, book=book, bootstrap=bootstrap)
 
 
 # --- Offline reading in the installed app (static/sw.js) ---------------------------------------
@@ -98,14 +110,8 @@ def read_book(
 def offline_reader(request: Request, db: DB, user: CurrentUser, storage: AppStorage) -> Response:
     """The reader page without a book. The service worker keeps it and shows it for
     ``/read/<id>`` while the server can't be reached; the reader then opens its saved copy."""
-    return render(
-        request,
-        "read.html",
-        user=user,
-        book=None,
-        bootstrap={"offline": True, **_bootstrap(db, storage, user)},
-        reader_icons=reader_icons(),
-    )
+    bootstrap = {"offline": True, **_bootstrap(db, storage, user)}
+    return _render_reader(request, user=user, book=None, bootstrap=bootstrap)
 
 
 @router.get("/offline")

@@ -88,6 +88,13 @@ def test_registration_when_enabled(tmp_path) -> None:
     app = create_app(Settings(data_dir=tmp_path, allow_registration=True))
     with TestClient(app) as client:
         key = md5_hex("readerpass")
+        # The first account is the administrator's, from the setup page.
+        early = client.post("/users/create", json={"username": "kobo", "password": key})
+        assert early.status_code == 402
+        admin = {"username": "boss", "password": "bosspass", "password_confirm": "bosspass"}
+        client.post("/setup", data=admin)
+        client.cookies.clear()
+
         created = client.post("/users/create", json={"username": "kobo", "password": key})
         assert created.status_code == 201
         assert created.json() == {"username": "kobo"}

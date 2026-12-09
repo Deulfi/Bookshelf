@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from collections.abc import Callable
@@ -10,7 +11,8 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePath
 from typing import BinaryIO
 
-from sqlalchemy import Select, String, and_, case, cast, func, literal, select, update
+from sqlalchemy import Select, String, and_, case, cast, delete, func, literal, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
 from ..db import IN_CHUNK, utcnow
@@ -20,6 +22,8 @@ from ..storage import Storage
 from . import chapters, covers, progress, reading_log
 from .hashing import filename_md5, partial_md5
 from .metadata import BookMetadata, extract_metadata
+
+logger = logging.getLogger(__name__)
 
 STATUSES = ("all", "reading", "unread", "finished")
 SORTS = ("recent", "title", "author", "last_read")
@@ -92,9 +96,8 @@ def import_book(
             raise LibraryError("The file is empty.")
 
         document_hash = partial_md5(temp_path)
-        existing = db.scalar(
-            select(Book).where(Book.user_id == user.id, Book.partial_md5 == document_hash)
-        )
+        same_file = select(Book).where(Book.user_id == user.id, Book.partial_md5 == document_hash)
+        existing = db.scalar(same_file)
         if existing is not None:
             raise DuplicateBookError(existing)
 
@@ -122,10 +125,13 @@ def import_book(
             document_hash=document_hash,
             filename=filename,
         )
-    except BaseException:
+    except BaseException as error:
         db.rollback()
         if stored_path is not None:
             (storage.library_root(user.id) / stored_path).unlink(missing_ok=True)
+        # The same file uploaded twice at once: the other upload was faster.
+        if isinstance(error, IntegrityError) and (existing := db.scalar(same_file)):
+            raise DuplicateBookError(existing) from None
         raise
     finally:
         temp_path.unlink(missing_ok=True)
@@ -390,7 +396,7 @@ def sync_library(
             book = import_from_disk(db, storage, user, path)
         except DuplicateBookError:
             continue
-        except (LibraryError, OSError) as error:
+        except Exception as error:  # one bad file must not stop the scan
             db.rollback()
             if log:
                 log(f"skipped {relative}: {error}")
@@ -446,7 +452,7 @@ def _refresh_if_changed(
         book = db.get(Book, book_id)
         if book is not None and refresh_from_disk(db, storage, book, path) and log:
             log(f"updated #{book.id} “{book.title}”: the file changed ({book.file_path})")
-    except (LibraryError, OSError) as error:
+    except Exception as error:  # one bad file must not stop the scan
         db.rollback()
         if log:
             log(f"skipped the new version of {path.name}: {error}")
@@ -489,33 +495,32 @@ def prune_missing(
     if user is None and shared is not None and not _has_books(storage, shared):
         return 0  # library folder missing or empty: could be an unmounted share
     # Libraries can be large: stream only the columns needed to find the file (plain rows, no
-    # ORM objects), then delete the few missing entries by id.
+    # ORM objects), then delete the few missing entries.
     statement = select(Book.id, Book.user_id, Book.title, Book.file_path)
     if user is not None:
         statement = statement.where(Book.user_id == user.id)
-    missing: list[int] = []
+    missing: list[tuple[int, str, str]] = []  # id, path, log message
     for row in db.execute(statement.execution_options(yield_per=500)):
         # Only names scans never look at (".stfolder" imported before it was skipped) count
         # here. A book hidden by an ignore pattern stays: a mistyped pattern must not delete
         # entries (and their edited metadata) of files that are still there.
         if storage.is_hidden(row.file_path):
-            if log:
-                log(f"removed #{row.id} “{row.title}”: hidden folder ({row.file_path})")
-            missing.append(row.id)
+            reason = "hidden folder"
         elif storage.find_book_file(row) is None:  # only reads user_id and file_path
-            if log:
-                log(f"removed #{row.id} “{row.title}”: file is gone ({row.file_path})")
-            missing.append(row.id)
-    removed = 0
-    for book_id in missing:
-        book = db.get(Book, book_id)
-        if book is None:
+            reason = "file is gone"
+        else:
             continue
-        storage.cover_path(book.id).unlink(missing_ok=True)
-        db.delete(book)
-        removed += 1
-    if removed:
-        db.commit()
+        message = f"removed #{row.id} “{row.title}”: {reason} ({row.file_path})"
+        missing.append((row.id, row.file_path, message))
+    removed = 0
+    for book_id, file_path, message in missing:
+        # An edit may have moved the file since the check: the entry then has another path.
+        gone = db.execute(delete(Book).where(Book.id == book_id, Book.file_path == file_path))
+        if gone.rowcount:
+            removed += 1
+            if log:
+                log(message)
+    db.commit()
     storage.remove_orphan_covers(db)
     return removed
 
@@ -797,14 +802,27 @@ def update_metadata(db: Session, storage: Storage, book: Book, **changes: object
     wanted = storage.book_relative_path(book)
     if wanted == layout_before:
         wanted = book.file_path
-    move_and_commit(db, storage, book, wanted)
+    move_and_commit(db, storage, book, wanted, must_move=False)
 
 
-def move_and_commit(db: Session, storage: Storage, book: Book, wanted: str) -> bool:
+def move_and_commit(
+    db: Session, storage: Storage, book: Book, wanted: str, *, must_move: bool = True
+) -> bool:
     """Move ``book``'s file to ``wanted`` (if it isn't there) and commit, together with any other
-    pending change; the file goes back if the commit fails. False if the file is missing."""
+    pending change; the file goes back if the commit fails. False if the file is missing.
+    Without ``must_move``, a file that can't be moved (read-only folder, open on Windows) stays
+    where it is and the other changes are still saved."""
     old_path = book.file_path
-    final = storage.move_book(book, wanted) if wanted != old_path else old_path
+    # Lock the database before an edit moves the file: prune_missing then can't delete the entry
+    # between the move and the commit.
+    db.flush()
+    try:
+        final = storage.move_book(book, wanted) if wanted != old_path else old_path
+    except OSError as error:
+        if must_move:
+            raise
+        logger.warning("Could not move %s to %s: %s", old_path, wanted, error)
+        final = old_path
     if final is not None:
         book.file_path = final
     try:

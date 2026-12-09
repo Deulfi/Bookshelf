@@ -23,6 +23,6 @@ def save_cover(data: bytes, target: Path) -> bool:
             target.parent.mkdir(parents=True, exist_ok=True)
             image.save(target, "JPEG", quality=85, optimize=True, progressive=True)
         return True
-    except (OSError, ValueError, Image.DecompressionBombError):
+    except Exception:  # Pillow raises all sorts of errors for damaged images (SyntaxError, ...)
         log.info("Could not process cover image for %s", target.name, exc_info=True)
         return False
